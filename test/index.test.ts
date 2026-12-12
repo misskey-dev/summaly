@@ -192,6 +192,20 @@ describe('local tests', () => {
 		expect(summary.title).toBe('Strawberry Pasta');
 	});
 
+	test('ignores SVG <title> elements when extracting page title', async () => {
+		app = fastify();
+		app.get('/', (request, reply) => {
+			const content = fs.readFileSync(_dirname + '/htmls/svg-title.html');
+			reply.header('content-length', content.length);
+			reply.header('content-type', 'text/html');
+			return reply.send(content);
+		});
+		await app.listen({ port });
+
+		const summary = await summaly(host);
+		expect(summary.title).toBe('KISS principle');
+	});
+
 	describe('Private IP blocking', () => {
 		beforeEach(() => {
 			process.env.SUMMALY_ALLOW_PRIVATE_IP = 'false';
