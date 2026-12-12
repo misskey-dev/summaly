@@ -187,7 +187,7 @@ export async function parseGeneral(_url: URL | string, res: Awaited<ReturnType<t
 		$('meta[property="og:title"]').attr('content') ||
 		$('meta[name="twitter:title"]').attr('content') ||
 		$('meta[property="twitter:title"]').attr('content') ||
-		$('title').text();
+		$('head > title').first().text();
 
 	// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 	if (title === undefined || title === null) {
