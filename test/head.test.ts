@@ -1,7 +1,7 @@
-import { Parser } from 'htmlparser2';
+import { DomUtils, Parser } from 'htmlparser2';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { parseHead } from '@/html/head.js';
-import { loadDom } from '@/html/dom.js';
+import { parseDom } from '@/html/dom.js';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -190,43 +190,46 @@ describe('parseHead', () => {
 	});
 });
 
-describe('loadDom', () => {
-	test('cheerio の API を返す', async () => {
-		expect((await loadDom('<p id="a">x</p>'))('#a').text()).toBe('x');
+describe('parseDom', () => {
+	const byId = (html: string, id: string) => DomUtils.getElementById(id, parseDom(html).children);
+	const textOf = (html: string, id: string) => DomUtils.textContent(byId(html, id) ?? []);
+
+	test('本文の要素を読み、テキストと属性値のエンティティをデコードする', () => {
+		const html = '<html><head></head><body><h1 id="t">A &amp; B&nbsp;&hellip;</h1><img id="i" src="/a?x=1&amp;y=2"></body></html>';
+
+		expect(textOf(html, 't')).toBe('A & B\u00a0…');
+		expect(byId(html, 'i')?.attribs['src']).toBe('/a?x=1&y=2');
 	});
 
-	test('cheerio は Amazon 以外のページの要約では読み込まず、loadDom の最初の呼び出しで読み込む', async () => {
-		let loads = 0;
+	test('CRLF と単独の CR を LF にそろえる（HTML の入力の前処理と同じ）', () => {
+		const html = '<p id="p" title="a\r\nb\rc">x\r\ny\rz</p>';
 
-		vi.resetModules();
-		vi.doMock('cheerio', async importOriginal => {
-			loads++;
+		expect(textOf(html, 'p')).toBe('x\ny\nz');
+		expect(byId(html, 'p')?.attribs['title']).toBe('a\nb\nc');
+	});
 
-			return await importOriginal();
-		});
-		try {
-			const { createSummaly } = await import('@/index.js');
-			const { startTestServer } = await import('./helpers/test-server.js');
-			const page = '<html><head><title>T</title></head></html>';
-			const server = await startTestServer((_req, res) => {
-				res.writeHead(200, { 'content-type': 'text/html', 'content-length': Buffer.byteLength(page) });
-				res.end(page);
-			});
+	test('<noscript> の中身は読まない', () => {
+		const html = '<noscript><img id="i" src="fallback.jpg"><p id="n">n</p></noscript><img id="i" src="real.jpg"><div id="d">a<noscript>b</noscript>c</div>';
 
-			try {
-				expect((await createSummaly({ allowedPrivateNetworks: ['127.0.0.0/8'] })(server.url)).title).toBe('T');
-			} finally {
-				await server.close();
-			}
-			expect(loads).toBe(0);
+		expect(byId(html, 'i')?.attribs['src']).toBe('real.jpg');
+		expect(byId(html, 'n')).toBeNull();
+		expect(textOf(html, 'd')).toBe('ac');
+	});
 
-			const dom = await import('@/html/dom.js');
+	test('入れ子が深すぎるとそこで読むのをやめ、それまでに読んだものを返す', () => {
+		const opened = vi.spyOn(Parser.prototype, 'onopentagname');
+		// Reading all of it would take quadratic time in htmlparser2's element stack.
+		const doc = parseDom(`<p id="before">x</p>${'<b>'.repeat(200_000)}<p id="after">y</p>`);
 
-			await dom.loadDom('<p></p>');
-			expect(loads).toBe(1);
-		} finally {
-			vi.doUnmock('cheerio');
-			vi.resetModules();
-		}
+		expect(DomUtils.textContent(DomUtils.getElementById('before', doc.children) ?? [])).toBe('x');
+		expect(DomUtils.getElementById('after', doc.children)).toBeNull();
+		// p, then <b> up to one past the limit.
+		expect(opened.mock.calls.length).toBeLessThanOrEqual(1 + 128 + 1);
+	});
+
+	test('上限ちょうどの深さ（128）の要素は中身まで読み、それより深い要素の中身は読まない', () => {
+		// The h1 itself is the 128th open element.
+		expect(textOf(`${'<div>'.repeat(127)}<h1 id="t">Deep</h1>`, 't')).toBe('Deep');
+		expect(textOf(`${'<div>'.repeat(128)}<h1 id="t">Deep</h1>`, 't')).toBe('');
 	});
 });

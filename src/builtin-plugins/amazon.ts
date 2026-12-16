@@ -1,8 +1,19 @@
-import { loadDom } from '@/html/dom.js';
+import { DomUtils } from 'htmlparser2';
+import { parseDom, type HtmlDocument } from '@/html/dom.js';
 import { defineBuiltinPlugin } from '@/plugin/define.js';
 
 // Empty strings (absent elements, empty attributes) must fall through to the next source.
 /* oxlint-disable typescript/prefer-nullish-coalescing */
+
+/** The text of every element with this `id`, joined, as a CSS `#id` selector would give it. */
+function textById(doc: HtmlDocument, id: string): string {
+	return DomUtils.textContent(DomUtils.findAll(el => el.attribs['id'] === id, doc.children));
+}
+
+/** `content` of the first `<meta>` whose `attr` is exactly `value`, even when that one has no `content`. */
+function metaContent(doc: HtmlDocument, attr: 'name' | 'property', value: string): string | undefined {
+	return DomUtils.findOne(el => el.name === 'meta' && el.attribs[attr] === value, doc.children)?.attribs['content'];
+}
 
 const HOSTNAMES = new Set([
 	'www.amazon.com',
@@ -31,19 +42,19 @@ export const amazon = defineBuiltinPlugin({
 		// Redirects are always followed and content-length is never required, whatever the caller set.
 		// The rest of the context (transport, User-Agent, lang, timeouts, size limit) still applies.
 		const page = await fetchPage(url, { followRedirects: true, contentLengthRequired: false });
-		const $ = await loadDom(page.html);
+		const doc = parseDom(page.html);
 
-		const title = $('#title').text();
+		const title = textById(doc, 'title');
 
 		const description =
-			$('#productDescription').text() ||
-			$('meta[name="description"]').attr('content');
+			textById(doc, 'productDescription') ||
+			metaContent(doc, 'name', 'description');
 
-		const thumbnail: string | undefined = $('#landingImage').attr('src');
+		const thumbnail = DomUtils.findOne(el => el.attribs['id'] === 'landingImage', doc.children)?.attribs['src'];
 
 		const twitterCard =
-			$('meta[name="twitter:card"]').attr('content') ||
-			$('meta[property="twitter:card"]').attr('content');
+			metaContent(doc, 'name', 'twitter:card') ||
+			metaContent(doc, 'property', 'twitter:card');
 
 		const thumbnailStyle =
 			twitterCard === 'summary_large_image' ? 'summary_large_image' :
@@ -51,16 +62,16 @@ export const amazon = defineBuiltinPlugin({
 			null;
 
 		const playerUrl =
-			$('meta[property="twitter:player"]').attr('content') ||
-			$('meta[name="twitter:player"]').attr('content');
+			metaContent(doc, 'property', 'twitter:player') ||
+			metaContent(doc, 'name', 'twitter:player');
 
 		const playerWidth =
-			$('meta[property="twitter:player:width"]').attr('content') ||
-			$('meta[name="twitter:player:width"]').attr('content');
+			metaContent(doc, 'property', 'twitter:player:width') ||
+			metaContent(doc, 'name', 'twitter:player:width');
 
 		const playerHeight =
-			$('meta[property="twitter:player:height"]').attr('content') ||
-			$('meta[name="twitter:player:height"]').attr('content');
+			metaContent(doc, 'property', 'twitter:player:height') ||
+			metaContent(doc, 'name', 'twitter:player:height');
 
 		return {
 			title: title ? title.trim() : null,

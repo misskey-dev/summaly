@@ -21,7 +21,7 @@ RUN pnpm build
 
 # ---- runtime ----
 # built-server/ bundles every dependency (fastify included), so no node_modules is needed:
-# server.mjs, the chunks it loads on demand (cheerio, for Amazon pages) and THIRD-PARTY-LICENSES.txt with their licenses.
+# server.mjs and THIRD-PARTY-LICENSES.txt with the licenses of what it bundles.
 FROM node:${NODE_VERSION}-slim AS runtime
 ENV NODE_ENV=production
 # Listen on all interfaces so that the server is reachable through a published port

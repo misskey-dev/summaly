@@ -625,7 +625,7 @@ describe('fields', () => {
 		expect(pickTitle(parseHead('<head></head>'))).toBe('');
 	});
 
-	test('rel / type の比較は大文字小文字を区別しない（cheerio の属性セレクタと同じ）', () => {
+	test('rel / type の比較は大文字小文字を区別しない（HTML での CSS の属性セレクタと同じ）', () => {
 		const head = parseHead('<head><link rel="IMAGE_SRC" href="/a.png"></head>');
 
 		expect(pickImage(head, new URL('https://example.com/'))).toBe('https://example.com/a.png');

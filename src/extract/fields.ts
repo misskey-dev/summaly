@@ -4,7 +4,7 @@ import type { Player, Summary } from '@/types.js';
 import { clip } from './text.js';
 
 // Each pick* function picks one field of the summary, trying its sources in order.
-// parseHead() returns raw values, so values are first decoded the way cheerio's `.attr()` / `.text()` do.
+// parseHead() returns raw values, so values are first decoded the way an HTML parser decodes attribute values and text.
 // Title, description and site name are then decoded once more.
 //
 // Twitter cards officially use the name attribute, but property is accepted too for compatibility.
@@ -13,7 +13,7 @@ import { clip } from './text.js';
 type MetaKey = Parameters<HeadInfo['meta']>[0];
 
 /**
- * First non-empty `content` among `keys`, decoded like an attribute value. Same as chaining cheerio `.attr('content') ||`.
+ * First non-empty `content` among `keys`, decoded like an attribute value.
  * Never returns '', so callers can chain fallbacks with `??` and still skip empty values.
  */
 export function metaContent(head: HeadInfo, ...keys: MetaKey[]): string | undefined {
@@ -30,7 +30,7 @@ export function metaContent(head: HeadInfo, ...keys: MetaKey[]): string | undefi
 
 /**
  * Non-empty `href` of the first link matching `rel` and/or `type`, decoded like an attribute value.
- * Values are compared case-insensitively, as cheerio's `link[rel="..."]` selectors do for these attributes in HTML.
+ * Values are compared case-insensitively, as CSS attribute selectors such as `link[rel="..."]` do for these attributes in HTML.
  */
 export function linkHref(head: HeadInfo, match: { rel?: string; type?: string }): string | undefined {
 	const link = head.links.find(l =>

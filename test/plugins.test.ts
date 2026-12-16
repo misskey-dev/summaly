@@ -148,6 +148,25 @@ describe('amazon', () => {
 			player: { url: 'https://player.example.com/embed', width: 640, height: 360, allow: ['fullscreen', 'encrypted-media'] },
 		});
 	});
+
+	test('エンティティをデコードし、<noscript> の中の要素は使わない', async () => {
+		const page = `<html><head>
+			<meta name="description" content="A &amp; B">
+		</head><body>
+			<h1 id="title">C &lt;D&gt;</h1>
+			<noscript><img id="landingImage" src="https://m.media-amazon.com/fallback.jpg"></noscript>
+			<img id="landingImage" src="https://m.media-amazon.com/a.jpg?x=1&amp;y=2">
+		</body></html>`;
+		const { ctx } = await loopback((_req, res) => send(res, page, 'text/html'));
+
+		const summary = await amazon.summarize(createPluginContext(ctx, new URL('https://www.amazon.com/dp/X')));
+
+		expect(summary).toMatchObject({
+			title: 'C <D>',
+			description: 'A & B',
+			thumbnail: 'https://m.media-amazon.com/a.jpg?x=1&y=2',
+		});
+	});
 });
 
 describe('bluesky', () => {

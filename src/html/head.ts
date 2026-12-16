@@ -13,8 +13,9 @@ export type HeadInfo = {
 /**
  * Reading stops at this nesting depth. htmlparser2 spends time proportional to the current depth on every tag,
  * so without a limit a deeply nested page takes quadratic time. Real pages are far shallower than this.
+ * parseDom uses the same limit.
  */
-const MAX_DEPTH = 128;
+export const MAX_DEPTH = 128;
 
 /** A `<title>` inside these is an SVG or MathML element (such as an icon's tooltip), not the page title. */
 const FOREIGN_ROOTS = new Set(['svg', 'math']);
