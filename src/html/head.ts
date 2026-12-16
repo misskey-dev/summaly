@@ -16,11 +16,15 @@ export type HeadInfo = {
  */
 const MAX_DEPTH = 128;
 
+/** A `<title>` inside these is an SVG or MathML element (such as an icon's tooltip), not the page title. */
+const FOREIGN_ROOTS = new Set(['svg', 'math']);
+
 /**
  * A light parser that reads only up to `</head>` or `<body>`.
  * Since a page may have its `<title>` outside the head only, it keeps looking for the title (and nothing else)
  * after the head until it finds one. Once the head has ended and the title is known, it stops tokenizing and never
- * reads the rest of the body. It also stops when the nesting goes deeper than MAX_DEPTH, and returns what it read.
+ * reads the rest of the body. A `<title>` inside `<svg>` or `<math>` is not the page title and is skipped.
+ * It also stops when the nesting goes deeper than MAX_DEPTH, and returns what it read.
  */
 export function parseHead(html: string): HeadInfo {
 	const metas = new Map<string, string>();
@@ -31,6 +35,9 @@ export function parseHead(html: string): HeadInfo {
 	let inTitle = false;
 	let titleText = '';
 	let depth = 0;
+	// How many <svg> / <math> elements are open. htmlparser2's own isInForeignContext() cannot be used here:
+	// by the time onopentag runs, it has already pushed an SVG <title> as an HTML integration point.
+	let foreignDepth = 0;
 	// Nothing after this point can change the result. pause() stops the tokenizer right after the current
 	// tag, even in the middle of the string written, so the rest of the page is never tokenized.
 	const stopIfDone = () => {
@@ -48,8 +55,13 @@ export function parseHead(html: string): HeadInfo {
 
 				return;
 			}
+			if (FOREIGN_ROOTS.has(name)) {
+				foreignDepth++;
+
+				return;
+			}
 			if (name === 'title') {
-				if (state.title === null) {
+				if (state.title === null && foreignDepth === 0) {
 					inTitle = true;
 					titleText = '';
 				}
@@ -96,7 +108,11 @@ export function parseHead(html: string): HeadInfo {
 		},
 		onclosetag(name) {
 			depth--;
-			if (name === 'title' && inTitle) {
+			if (FOREIGN_ROOTS.has(name)) {
+				if (foreignDepth > 0) {
+					foreignDepth--;
+				}
+			} else if (name === 'title' && inTitle) {
 				inTitle = false;
 				state.title = titleText;
 				stopIfDone();

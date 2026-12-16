@@ -74,6 +74,45 @@ describe('parseHead', () => {
 		expect(parseHead('<head><title>Open').title).toBe('Open');
 	});
 
+	describe('<svg> / <math> の中の <title> はページの title にしない', () => {
+		test('head の中で html の title より前にあっても読まない', () => {
+			expect(parseHead('<head><svg><title>Icon</title></svg><title>Page</title></head>').title).toBe('Page');
+		});
+
+		test('body 側の html の title より前にあっても読まない', () => {
+			expect(parseHead('<head></head><body><svg><title>Icon</title></svg><title>Page</title></body>').title).toBe('Page');
+		});
+
+		test('svg の title しかなければ null', () => {
+			expect(parseHead('<head></head><body><svg><title>A</title></svg><svg><title>B</title></svg></body>').title).toBeNull();
+		});
+
+		test('入れ子の svg や foreignObject の中でも読まず、外側の svg を閉じた後の title は読む', () => {
+			const h = parseHead('<body><svg><svg><title>Inner</title></svg><foreignObject><title>FO</title></foreignObject><title>Outer</title></svg><title>Page</title></body>');
+
+			expect(h.title).toBe('Page');
+		});
+
+		test('math の中の title も読まない', () => {
+			expect(parseHead('<body><math><title>M</title></math><title>Page</title></body>').title).toBe('Page');
+		});
+
+		test('自己終了の <svg/> の後の title は読む', () => {
+			expect(parseHead('<head><svg/><title>Page</title></head>').title).toBe('Page');
+		});
+
+		test('大文字のタグ名でも svg として扱う', () => {
+			expect(parseHead('<head><SVG><TITLE>Icon</TITLE></SVG><title>Page</title></head>').title).toBe('Page');
+		});
+
+		test('svg の中の meta と link はこれまでどおり読む（ブラウザでも svg を抜けて HTML の要素になる）', () => {
+			const h = parseHead('<head><svg><meta property="og:title" content="OG"></svg><link rel="icon" href="/i.png"></head>');
+
+			expect(h.meta('property:og:title')).toBe('OG');
+			expect(h.links).toEqual([{ rel: 'icon', type: null, href: '/i.png' }]);
+		});
+	});
+
 	test('title がどこにもなければ null', () => {
 		expect(parseHead('<head></head><body>x</body>').title).toBeNull();
 	});

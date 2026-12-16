@@ -134,6 +134,14 @@ describe('local tests', () => {
 		expect(summary.title).toBe('Strawberry Pasta');
 	});
 
+	test('アイコンの svg の <title> を title に使わない', async () => {
+		const host = await serve({ '/': html('<html><body><svg><title>ActivityPub</title></svg><svg><title>Bluesky</title></svg><h1>x</h1><title>Page</title></body></html>') });
+
+		const summary = await summaly(host);
+
+		expect(summary.title).toBe('Page');
+	});
+
 	describe('OGP', () => {
 		test('title', async () => {
 			const host = await serve({ '*': fixture('htmls/og-title.html') });
