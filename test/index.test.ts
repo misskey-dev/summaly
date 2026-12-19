@@ -17,6 +17,7 @@ import { expect, test, describe, beforeEach, afterEach } from 'vitest';
 import fastify, { type FastifyInstance } from 'fastify';
 import { summaly, summalyDefaultOptions } from '@/index.js';
 import { StatusError } from '@/utils/status-error.js';
+import { withYouTubeStartTime } from '@/utils/youtube-player.js';
 
 const _filename = fileURLToPath(import.meta.url);
 const _dirname = dirname(_filename);
@@ -534,6 +535,36 @@ describe('local tests', () => {
 			const summary = await summaly(host);
 			expect(summary.player.width).toBe(null);
 			expect(summary.player.height).toBe(300);
+		});
+	});
+
+	describe('YouTube start time', () => {
+		const embed = 'https://www.youtube.com/embed/xxxxxxxxxxx?feature=oembed';
+
+		test('carries ?t= seconds over as start', () => {
+			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=260'))
+				.toBe('https://www.youtube.com/embed/xxxxxxxxxxx?feature=oembed&start=260');
+		});
+
+		test('parses h/m/s timestamps and youtu.be URLs', () => {
+			expect(withYouTubeStartTime(embed, 'https://youtu.be/xxxxxxxxxxx?t=4m20s'))
+				.toBe('https://www.youtube.com/embed/xxxxxxxxxxx?feature=oembed&start=260');
+			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=1h2m3s'))
+				.toBe('https://www.youtube.com/embed/xxxxxxxxxxx?feature=oembed&start=3723');
+		});
+
+		test('leaves the player URL unchanged without a valid timestamp', () => {
+			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx')).toBe(embed);
+			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=0')).toBe(embed);
+			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=abc')).toBe(embed);
+		});
+
+		test('does not override an existing start time or touch other sites', () => {
+			const withStart = 'https://www.youtube.com/embed/xxxxxxxxxxx?start=10';
+			expect(withYouTubeStartTime(withStart, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=260')).toBe(withStart);
+			expect(withYouTubeStartTime('https://example.com/embed/x', 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=260'))
+				.toBe('https://example.com/embed/x');
+			expect(withYouTubeStartTime(embed, 'https://example.com/watch?t=260')).toBe(embed);
 		});
 	});
 
