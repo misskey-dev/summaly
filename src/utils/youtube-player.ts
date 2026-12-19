@@ -18,7 +18,7 @@ function parseYouTubeTimestamp(value: string | null): number | null {
 	}
 	if (/^\d+$/.test(value)) {
 		const seconds = Number(value);
-		return seconds > 0 ? seconds : null;
+		return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 	}
 	const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
 	if (!match || (!match[1] && !match[2] && !match[3])) {
@@ -28,7 +28,7 @@ function parseYouTubeTimestamp(value: string | null): number | null {
 		Number(match[1] ?? 0) * 3600 +
 		Number(match[2] ?? 0) * 60 +
 		Number(match[3] ?? 0);
-	return seconds > 0 ? seconds : null;
+	return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 }
 
 /**

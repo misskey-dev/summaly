@@ -557,6 +557,8 @@ describe('local tests', () => {
 			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx')).toBe(embed);
 			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=0')).toBe(embed);
 			expect(withYouTubeStartTime(embed, 'https://www.youtube.com/watch?v=xxxxxxxxxxx&t=abc')).toBe(embed);
+			expect(withYouTubeStartTime(embed, `https://www.youtube.com/watch?v=xxxxxxxxxxx&t=${'9'.repeat(309)}`)).toBe(embed);
+			expect(withYouTubeStartTime(embed, `https://www.youtube.com/watch?v=xxxxxxxxxxx&t=${'9'.repeat(309)}h`)).toBe(embed);
 		});
 
 		test('does not override an existing start time or touch other sites', () => {
