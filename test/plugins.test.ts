@@ -11,6 +11,7 @@ import { bluesky } from '@/builtin-plugins/bluesky.js';
 import { branchioDeeplinks } from '@/builtin-plugins/branchio-deeplinks.js';
 import { builtinPlugins } from '@/builtin-plugins/list.js';
 import { wikipedia } from '@/builtin-plugins/wikipedia.js';
+import { parseStartTime, youtube } from '@/builtin-plugins/youtube.js';
 import type { SummalyOptions } from '@/types.js';
 import { loopbackAgents } from './helpers/loopback-agent.js';
 import { startTestServer, type TestServer } from './helpers/test-server.js';
@@ -100,12 +101,29 @@ describe('test()', () => {
 		expect(provider.test(new URL(`https://${host}/path`))).toBe(expected);
 	});
 
+	const youtubeCases: [string, boolean][] = [
+		['https://www.youtube.com/watch?v=ID&t=260', true],
+		['https://youtube.com/watch?v=ID&t=260', true],
+		['https://m.youtube.com/watch?v=ID&t=260', true],
+		['https://music.youtube.com/watch?v=ID&t=260', true],
+		['https://youtu.be/ID?t=260', true],
+		['https://www.youtube.com/shorts/ID?t=5', true],
+		['https://www.youtube.com/watch?v=ID', false],
+		['https://www.youtube.com/watch?v=ID&t=0', false],
+		['https://www.youtube.com/watch?v=ID&t=abc', false],
+		['https://www.youtube.com.example/watch?v=ID&t=260', false],
+		['https://example.com/watch?v=ID&t=260', false],
+	];
+
+	test.each(youtubeCases)('youtube: %s → %s', (url, expected) => {
+		expect(youtube.test(new URL(url))).toBe(expected);
+	});
 });
 
 describe('builtinPlugins', () => {
-	test('amazon, bluesky, wikipedia, branchio の順で、名前は summaly: で始まる', () => {
-		expect(builtinPlugins).toEqual([amazon, bluesky, wikipedia, branchioDeeplinks]);
-		expect(builtinPlugins.map(p => p.name)).toEqual(['summaly:amazon', 'summaly:bluesky', 'summaly:wikipedia', 'summaly:branchio-deeplinks']);
+	test('amazon, bluesky, wikipedia, branchio, youtube の順で、名前は summaly: で始まる', () => {
+		expect(builtinPlugins).toEqual([amazon, bluesky, wikipedia, branchioDeeplinks, youtube]);
+		expect(builtinPlugins.map(p => p.name)).toEqual(['summaly:amazon', 'summaly:bluesky', 'summaly:wikipedia', 'summaly:branchio-deeplinks', 'summaly:youtube']);
 	});
 });
 
@@ -240,6 +258,82 @@ describe('branchio-deeplinks', () => {
 
 		expect(query.get('foo')).toBe('1');
 		expect(query.get('$web_only')).toBe('true');
+	});
+});
+
+describe('youtube', () => {
+	const summaryWithPlayer = (url: string | null): Summary => ({
+		title: 'Video',
+		icon: null,
+		description: null,
+		thumbnail: null,
+		thumbnailStyle: null,
+		sitename: 'YouTube',
+		player: { url, width: 640, height: 360, allow: ['fullscreen'] },
+		sensitive: false,
+		activityPub: null,
+		fediverseCreator: null,
+	});
+
+	test.each([
+		['260', 260],
+		['260s', 260],
+		['4m20s', 260],
+		['4m20', 260],
+		['1h', 3600],
+		['1h2m3s', 3723],
+		['2m', 120],
+		['0', null],
+		['', null],
+		['s', null],
+		['1x', null],
+		['-5', null],
+		['4:20', null],
+		['9'.repeat(400), null],
+	])('t=%s → %s', (t, expected) => {
+		expect(parseStartTime(new URL(`https://www.youtube.com/watch?v=ID&t=${t}`))).toBe(expected);
+	});
+
+	test('t がなければ null', () => {
+		expect(parseStartTime(new URL('https://www.youtube.com/watch?v=ID'))).toBeNull();
+	});
+
+	test('t を秒にして、埋め込みプレイヤーの URL に start として付ける', async () => {
+		const { ctx } = await loopback((_req, res) => res.writeHead(404).end());
+		const summary = summaryWithPlayer('https://www.youtube.com/embed/ID?feature=oembed');
+
+		const transformed = await youtube.transform(summary, createPluginContext(ctx, new URL('https://www.youtube.com/watch?v=ID&t=4m20s')));
+
+		expect(transformed).toEqual({
+			...summary,
+			player: { ...summary.player, url: 'https://www.youtube.com/embed/ID?feature=oembed&start=260' },
+		});
+	});
+
+	test('youtube-nocookie.com の埋め込みにも付ける', async () => {
+		const { ctx } = await loopback((_req, res) => res.writeHead(404).end());
+
+		const transformed = await youtube.transform(
+			summaryWithPlayer('https://www.youtube-nocookie.com/embed/ID'),
+			createPluginContext(ctx, new URL('https://youtu.be/ID?t=90')),
+		);
+
+		expect(transformed.player.url).toBe('https://www.youtube-nocookie.com/embed/ID?start=90');
+	});
+
+	test.each([
+		['プレイヤーがない', null],
+		['YouTube の埋め込みでない', 'https://player.example/embed/ID'],
+		['/embed/ 以外のパス', 'https://www.youtube.com/watch?v=ID'],
+		['すでに start がある', 'https://www.youtube.com/embed/ID?start=10'],
+		['URL として不正', 'not a url'],
+	])('%s なら変えない', async (_label, playerUrl) => {
+		const { ctx } = await loopback((_req, res) => res.writeHead(404).end());
+		const summary = summaryWithPlayer(playerUrl);
+
+		const transformed = await youtube.transform(summary, createPluginContext(ctx, new URL('https://www.youtube.com/watch?v=ID&t=260')));
+
+		expect(transformed).toBe(summary);
 	});
 });
 

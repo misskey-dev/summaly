@@ -300,7 +300,7 @@ await summaly(url, { plugins: [myPlugin, myTransform] });
 | `summarizePage(page)` | Summarizes a page from `fetchPage` with the generic rules |
 | `general(url?)`      | Fetches and summarizes a page with the generic rules (defaults to `url`) |
 
-The built-in plugins handle Amazon product pages, Bluesky, Wikipedia and branch.io deep links.
+The built-in plugins handle Amazon product pages, Bluesky, Wikipedia and branch.io deep links, and carry the start time of a YouTube URL (`?t=1m5s`) over to its embedded player (`start=65`).
 
 Fastify plugin
 ----------------------------------------------------------------

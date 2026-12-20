@@ -28,6 +28,7 @@ v6 では、内部実装を一から見直し、よりパフォーマンスが�
 
 ### 新機能
 
+* YouTube の URL の開始位置（`t=1m5s` など）を、埋め込みプレイヤーの URL に `start` として引き継ぐようになりました (#99)
 * `createSummaly(base)` で、設定と接続を共有する summaly のインスタンスを作れるようになりました
   * `close()`（と `await using`）で、実行中の要約を待ってから接続を閉じます
 * `@misskey-dev/summaly/cache` を追加しました。キャッシュ（`SummaryCache`）と同時要求の共有（`InflightCoordinator`、`InProcessCoordinator`）を、渡したときだけ使います

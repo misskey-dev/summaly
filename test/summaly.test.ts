@@ -545,6 +545,74 @@ describe('プライベート IP の扱いとプロバイダ', () => {
 		await expect(summaly(host, { plugins: [returnsNull], followRedirects: false, allowedPrivateNetworks })).rejects.toThrow('Plugin null: transform() must return a summary');
 	});
 
+	describe('YouTube の開始位置 (#99)', () => {
+		/** Serves a YouTube watch page whose oEmbed player has no start time, on every host. */
+		async function youtubeAgents() {
+			const oembed = Buffer.from(JSON.stringify({
+				version: '1.0',
+				type: 'video',
+				width: 200,
+				height: 113,
+				html: '<iframe width="200" height="113" src="https://www.youtube.com/embed/ID?feature=oembed" allowfullscreen></iframe>',
+			}));
+			const page = Buffer.from('<html><head><title>Video</title>' +
+				'<link rel="alternate" type="application/json+oembed" href="https://www.youtube.com/oembed?format=json&amp;url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DID">' +
+				'</head></html>');
+			const origin = await serve((req, res) => {
+				const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+
+				if (path === '/watch') {
+					sendWithLength(res, page);
+				} else if (path === '/oembed') {
+					res.writeHead(200, { 'content-type': 'application/json', 'content-length': oembed.byteLength });
+					res.end(oembed);
+				} else {
+					res.writeHead(404).end();
+				}
+			});
+			const agents = loopbackAgents(Number(new URL(origin).port));
+
+			cleanups.push(() => agents.destroy());
+
+			return { http: agents.http, https: agents.https };
+		}
+
+		test('t を埋め込みプレイヤーの start に引き継ぎ、t がなければ変えない', async () => {
+			const agent = await youtubeAgents();
+
+			const withTime = await summaly('https://www.youtube.com/watch?v=ID&t=1m5s', { agent });
+			const without = await summaly('https://www.youtube.com/watch?v=ID', { agent });
+
+			expect(withTime.player).toEqual({ url: 'https://www.youtube.com/embed/ID?feature=oembed&start=65', width: 200, height: 113, allow: ['fullscreen'] });
+			expect(withTime.url).toBe('https://www.youtube.com/watch?v=ID&t=1m5s');
+			expect(without.player.url).toBe('https://www.youtube.com/embed/ID?feature=oembed');
+		});
+
+		test('カスタムプラグインが要約しても引き継ぎ、カスタムの transform は組み込みの transform の後に動く', async () => {
+			const agent = await youtubeAgents();
+			const seen: (string | null)[] = [];
+			const summarizer = defineSummalyPlugin({
+				name: 'my-youtube',
+				test: url => url.hostname === 'www.youtube.com',
+				summarize: async ({ general }) => ({ ...await general(), sitename: 'My YouTube' }),
+			});
+			const observer = defineSummalyPlugin({
+				name: 'observer',
+				test: () => true,
+				transform: async summary => {
+					seen.push(summary.player.url);
+
+					return summary;
+				},
+			});
+
+			const summary = await summaly('https://www.youtube.com/watch?v=ID&t=30', { agent, plugins: [observer, summarizer] });
+
+			expect(summary).toMatchObject({ sitename: 'My YouTube', player: { url: 'https://www.youtube.com/embed/ID?feature=oembed&start=30' } });
+			expect(seen).toEqual(['https://www.youtube.com/embed/ID?feature=oembed&start=30']);
+		});
+	});
+
 	test('プラグインのリクエストにもプライベート IP の遮断が効く', async () => {
 		const target = await serve(onlyRoot((_req, res) => sendWithLength(res, Buffer.from('{}'))));
 		const plugin = defineSummalyPlugin({
