@@ -3,7 +3,7 @@ import type http from 'node:http';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createScrapeContext, type ScrapeContext } from '@/context.js';
 import { StatusError } from '@/http/status-error.js';
-import { defineSummalyPlugin, type SummalyPluginDefinition } from '@/plugin/index.js';
+import { defineSummalyPlugin, type SummalyPlugin, type SummalyPluginDefinition, type Summary } from '@/plugin/index.js';
 import { createPluginContext } from '@/plugin/context.js';
 import { isSummalyPlugin } from '@/plugin/define.js';
 import { amazon } from '@/builtin-plugins/amazon.js';
@@ -60,7 +60,7 @@ function send(res: http.ServerResponse, body: string, contentType: string) {
 }
 
 describe('test()', () => {
-	const cases: [string, typeof amazon, string, boolean][] = [
+	const cases: [string, SummalyPlugin, string, boolean][] = [
 		...[
 			'www.amazon.com',
 			'www.amazon.co.jp',
@@ -76,7 +76,7 @@ describe('test()', () => {
 			'www.amazon.cn',
 			'www.amazon.in',
 			'www.amazon.au',
-		].map(host => ['amazon', amazon, host, true] as [string, typeof amazon, string, boolean]),
+		].map(host => ['amazon', amazon, host, true] as [string, SummalyPlugin, string, boolean]),
 		['amazon', amazon, 'amazon.com', false],
 		['amazon', amazon, 'smile.amazon.com', false],
 		['amazon', amazon, 'www.amazon.com.au', false],
@@ -99,6 +99,7 @@ describe('test()', () => {
 	test.each(cases)('%s: %s → %s', (_name, provider, host, expected) => {
 		expect(provider.test(new URL(`https://${host}/path`))).toBe(expected);
 	});
+
 });
 
 describe('builtinPlugins', () => {
@@ -256,10 +257,25 @@ describe('defineSummalyPlugin', () => {
 		expect(isSummalyPlugin({ name: 'plain', test: () => true, summarize })).toBe(false);
 	});
 
+	test('transform() だけ、summarize() と transform() の両方を持つプラグインも作れる。持たないものはキーごとない', () => {
+		const transform = async (summary: Summary) => summary;
+		const transformOnly = defineSummalyPlugin({ name: 'transform-only', test: () => true, transform });
+		const both = defineSummalyPlugin({ name: 'both', test: () => true, summarize, transform });
+
+		expect(transformOnly.transform).toBe(transform);
+		expect('summarize' in transformOnly).toBe(false);
+		expect(both.summarize).toBe(summarize);
+		expect(both.transform).toBe(transform);
+		expect('transform' in defineSummalyPlugin({ name: 'summarize-only', test: () => true, summarize })).toBe(false);
+	});
+
 	const invalid: [string, unknown, string][] = [
 		['name が空', { name: '', test: () => true, summarize }, 'non-empty name'],
 		['name が summaly: で始まる', { name: 'summaly:mine', test: () => true, summarize }, 'reserved'],
-		['summarize() がない', { name: 'x', test: () => true }, 'needs test() and summarize()'],
+		['test() がない', { name: 'x', summarize }, 'needs test()'],
+		['summarize() も transform() もない', { name: 'x', test: () => true }, 'needs summarize() or transform()'],
+		['summarize が関数でない', { name: 'x', test: () => true, summarize: 'no' }, 'must be functions'],
+		['transform が関数でない', { name: 'x', test: () => true, summarize, transform: {} }, 'must be functions'],
 		['オブジェクトでない', null, 'takes an object'],
 	];
 

@@ -33,9 +33,34 @@ export const genericPlugin = defineSummalyPlugin({
 	},
 });
 
+// A plugin that only adjusts the summary, whoever made it
+export const transformPlugin = defineSummalyPlugin({
+	name: 'transform',
+	test: url => url.hostname.endsWith('.example.org'),
+	transform: async (summary: Summary, { url }: SummalyPluginContext): Promise<Summary> => ({
+		...summary,
+		sitename: summary.sitename ?? url.hostname,
+	}),
+});
+
+// A plugin's own tests call the hooks it defined without checking that they are there.
+export async function testPlugins(ctx: SummalyPluginContext, summary: Summary): Promise<void> {
+	await genericPlugin.summarize(ctx);
+	await transformPlugin.transform(summary, ctx);
+	// @ts-expect-error -- transformPlugin has no summarize
+	await transformPlugin.summarize(ctx);
+
+	// A plugin typed as SummalyPlugin may have either.
+	const plugin: SummalyPlugin = transformPlugin;
+
+	// @ts-expect-error -- possibly undefined
+	await plugin.transform(summary, ctx);
+	await plugin.transform?.(summary, ctx);
+}
+
 // The plugin's user
 export async function summarizeWithPlugins(url: string): Promise<SummalyResult> {
 	const { summaly } = await import('../../built/index.js');
 
-	return summaly(url, { plugins: [examplePlugin, genericPlugin] });
+	return summaly(url, { plugins: [examplePlugin, genericPlugin, transformPlugin] });
 }

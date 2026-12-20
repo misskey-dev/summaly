@@ -5,7 +5,8 @@ import { branchioDeeplinks } from './branchio-deeplinks.js';
 import { wikipedia } from './wikipedia.js';
 
 /**
- * Built-in plugins, tried after the caller's plugins. The first whose `test()` matches is used.
+ * Built-in plugins. Their `summarize` is tried after the caller's plugins (the first whose `test()` matches is used);
+ * their `transform` runs before the caller's.
  */
 export const builtinPlugins: readonly SummalyPlugin[] = Object.freeze([
 	amazon,

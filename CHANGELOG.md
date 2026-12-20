@@ -16,6 +16,8 @@ v6 では、内部実装を一から見直し、よりパフォーマンスが�
   * **【重要】** `name` が必須になりました。`summaly:` で始まる名前は組み込みプラグイン用に予約されています
   * `summaly()` 実行時に渡したプラグインは、組み込みプラグインより先に `test` されます。
   * **【重要】** `summarize` が `null` を返すと、`failed summarize` のエラーではなく、汎用の規則で要約します
+  * 要約の内容を調整するための `transform` を追加しました。どの処理で要約したか（プラグインの `summarize` か汎用の規則か）にかかわらず、`test` が合うプラグインの `transform` がすべて、組み込み → `summaly()` 実行時に渡したプラグインの順に適用されます
+    * `summarize` と `transform` はどちらか一方だけでも定義できます。`transform` だけのプラグインは URL を横取りしません
   * `GeneralScrapingOptions` 型を廃止しました。プラグインの型はルートではなく `@misskey-dev/summaly/plugin` から公開します
 * `summalyDefaultOptions` を廃止しました。既定値を変えるには `createSummaly(base)` を使ってください
 * ルートから公開する型を `SummalyResult`、`SummalyOptions`、`SummalyInstance`、`Player` にしました（`Summary` は `@misskey-dev/summaly/plugin` から公開します）

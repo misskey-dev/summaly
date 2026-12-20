@@ -4,7 +4,7 @@ import { Agent as httpsAgent } from 'node:https';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { createSummaly } from '@/index.js';
 import { StatusError } from '@/http/status-error.js';
-import { defineSummalyPlugin, type SummalyPlugin, type SummalyPluginOptions, type SummalyPluginResult } from '@/plugin/index.js';
+import { defineSummalyPlugin, type SummalyPlugin, type SummalyPluginOptions, type SummalyPluginResult, type Summary } from '@/plugin/index.js';
 import { DEFAULT_BOT_UA } from '@/version.js';
 import { loopbackAgents } from './helpers/loopback-agent.js';
 import { startTestServer, type TestServer } from './helpers/test-server.js';
@@ -457,6 +457,92 @@ describe('プライベート IP の扱いとプロバイダ', () => {
 			extra: 1,
 			url: host,
 		});
+	});
+
+	test('transform は summarize の結果にも汎用の規則の結果にも、test が合うものすべてを配列の順にかける。transform だけのプラグインは URL を横取りしない', async () => {
+		const append = (name: string, suffix: string, test: (url: URL) => boolean = () => true) => defineSummalyPlugin({
+			name,
+			test,
+			transform: async summary => ({ ...summary, title: `${summary.title ?? ''}${suffix}` }),
+		});
+		const plugins = [append('a', '+a'), append('never', '+never', () => false), append('b', '+b')];
+
+		const host = await serve(onlyRoot((_req, res) => sendWithLength(res, fixture('htmls/og-title.html'))));
+		const general = await summaly(host, { plugins, allowedPrivateNetworks });
+
+		expect(general.title).toBe('Strawberry Pasta+a+b');
+
+		// The built-in wikipedia plugin still summarizes, and the transforms apply to its summary.
+		const wikiBody = Buffer.from(JSON.stringify({ query: { pages: { 1: { title: 'Wiki', extract: 'text' } } } }));
+		const wiki = await serve((_req, res) => {
+			res.writeHead(200, { 'content-type': 'application/json', 'content-length': wikiBody.byteLength });
+			res.end(wikiBody);
+		});
+		const agents = loopbackAgents(Number(new URL(wiki).port));
+
+		cleanups.push(() => agents.destroy());
+		const builtin = await summaly('https://ja.wikipedia.org/wiki/Wiki', { plugins, followRedirects: false, agent: { http: agents.http, https: agents.https } });
+
+		expect(builtin).toMatchObject({ title: 'Wiki+a+b', sitename: 'Wikipedia' });
+	});
+
+	test('summarize と transform の両方を持つプラグインは、自分の要約にも transform をかける', async () => {
+		const plugin = defineSummalyPlugin({
+			name: 'both',
+			test: () => true,
+			summarize: async () => ({ title: 'own' }),
+			transform: async summary => ({ ...summary, description: `${summary.title ?? ''} transformed` }),
+		});
+		const host = await serve(onlyRoot((_req, res) => sendWithLength(res, Buffer.from('<html></html>'))));
+
+		const summary = await summaly(host, { plugins: [plugin], followRedirects: false, allowedPrivateNetworks });
+
+		expect(summary).toMatchObject({ title: 'own', description: 'own transformed' });
+	});
+
+	test('transform は url と既定値を埋めた options を持つ ctx を受け取り、その結果も足りないフィールドを補って URL を検査する', async () => {
+		const calls: { url: string; lang: string | null }[] = [];
+		const plugin = defineSummalyPlugin({
+			name: 'unsafe',
+			test: () => true,
+			transform: async (summary, { url, options }) => {
+				calls.push({ url: url.href, lang: options.lang });
+
+				return {
+					title: summary.title,
+					player: { url: 'javascript:alert(1)', width: null, height: null, allow: [] },
+					thumbnail: 'javascript:alert(1)',
+				} as unknown as Summary;
+			},
+		});
+		const host = await serve(onlyRoot((_req, res) => sendWithLength(res, fixture('htmls/og-title.html'))));
+
+		const summary = await summaly(host, { plugins: [plugin], lang: 'ja-JP', followRedirects: false, allowedPrivateNetworks });
+
+		expect(calls).toEqual([{ url: host + '/', lang: 'ja-JP' }]);
+		expect(summary).toEqual({
+			title: 'Strawberry Pasta',
+			icon: null,
+			description: null,
+			thumbnail: null,
+			thumbnailStyle: null,
+			sitename: null,
+			player: { url: null, width: null, height: null, allow: [] },
+			sensitive: false,
+			activityPub: null,
+			fediverseCreator: null,
+			url: host,
+		});
+	});
+
+	test('transform が投げたら要約は失敗し、オブジェクト以外を返したら TypeError', async () => {
+		const error = new Error('transform failed');
+		const throws = defineSummalyPlugin({ name: 'throws', test: () => true, transform: () => Promise.reject(error) });
+		const returnsNull = defineSummalyPlugin({ name: 'null', test: () => true, transform: async () => null as unknown as Summary });
+		const host = await serve(onlyRoot((_req, res) => sendWithLength(res, Buffer.from('<html></html>'))));
+
+		await expect(summaly(host, { plugins: [throws], followRedirects: false, allowedPrivateNetworks })).rejects.toBe(error);
+		await expect(summaly(host, { plugins: [returnsNull], followRedirects: false, allowedPrivateNetworks })).rejects.toThrow('Plugin null: transform() must return a summary');
 	});
 
 	test('プラグインのリクエストにもプライベート IP の遮断が効く', async () => {

@@ -48,7 +48,7 @@ will be ... ↓
 
 * **Performance:** Only the `<head>` of a page is parsed, and the page's encoding is decided mostly the way browsers do, while still reading pages whose server declares the wrong charset.
 * **Caching:** Results can be cached and in-flight requests shared, through a cache you provide.
-* **Plugins:** Plugins summarize sites the generic rules cannot, with the same connection settings as the rest of the summary.
+* **Plugins:** Plugins summarize sites the generic rules cannot, or adjust a summary, with the same connection settings as the rest of the summary.
 
 `@misskey-dev/summaly` can be used in multiple ways: as a library in your Node.js project, as a Fastify plugin, or as a standalone server via Docker.
 
@@ -240,7 +240,10 @@ const summarize = createSummaly({ cache: new RedisSummaryCache(), coordinator: n
 
 Plugins
 ----------------------------------------------------------------
-A plugin summarizes the URLs its `test` accepts, for sites the generic rules (meta tags, oEmbed, favicon) cannot summarize well.
+A plugin handles the URLs its `test` accepts. It has `summarize`, `transform` or both:
+
+* `summarize` summarizes the URL itself, for sites the generic rules (meta tags, oEmbed, favicon) cannot summarize well.
+* `transform` adjusts the summary, whoever made it (a plugin's `summarize` or the generic rules).
 
 ```javascript
 // my-plugin.js
@@ -260,18 +263,33 @@ export default defineSummalyPlugin({
 ```
 
 ```javascript
-import { summaly } from '@misskey-dev/summaly';
-import myPlugin from './my-plugin.js';
+// my-transform.js
+import { defineSummalyPlugin } from '@misskey-dev/summaly/plugin';
 
-await summaly(url, { plugins: [myPlugin] });
+export default defineSummalyPlugin({
+	name: 'example-sitename',
+	test: url => url.hostname.endsWith('.example.com'),
+	transform: async (summary, { url }) => ({ ...summary, sitename: summary.sitename ?? url.hostname }),
+});
 ```
 
-* Plugins are tried in order, before the built-in ones, with the URL after redirects. The first whose `test` returns true summarizes it.
-* `summarize` returns a summary, or `null` to leave the URL to the generic rules. Fields it leaves out are filled in (`null`, an empty player, `sensitive: false`). Throw to fail the summary.
-* `name` identifies the plugin, including in cache keys, so two plugins with the same name must behave the same. Names must be unique among the plugins of a call; names starting with `summaly:` are reserved for the built-in plugins.
-* Plugins must be made with `defineSummalyPlugin`. `test` and `summarize` are called without `this`.
+```javascript
+import { summaly } from '@misskey-dev/summaly';
+import myPlugin from './my-plugin.js';
+import myTransform from './my-transform.js';
 
-`summarize` gets a context. Every request made through it uses the summary's connection settings: the private IP block, `allowedPrivateNetworks`, `proxy`, `agent`, User-Agent, timeouts and size limit. Its functions can be destructured.
+await summaly(url, { plugins: [myPlugin, myTransform] });
+```
+
+* `test` is called with the URL after redirects.
+* Plugins with `summarize` are tried in order, before the built-in ones. The first whose `test` returns true summarizes the URL; a plugin with only `transform` never takes it over.
+* `summarize` returns a summary, or `null` to leave the URL to the generic rules. Fields it leaves out are filled in (`null`, an empty player, `sensitive: false`). Throw to fail the summary.
+* Then every plugin with `transform` whose `test` returns true adjusts the summary in turn: the built-in ones first, then yours in order, so that yours have the last word.
+* `transform` gets the summary with every field filled in and returns the new one (spread the one it got; fields it leaves out are filled in as for `summarize`). Throw to fail the summary. The URLs of the final summary are checked as above, whichever plugin set them.
+* `name` identifies the plugin, including in cache keys, so two plugins with the same name must behave the same. Names must be unique among the plugins of a call; names starting with `summaly:` are reserved for the built-in plugins.
+* Plugins must be made with `defineSummalyPlugin`. `test`, `summarize` and `transform` are called without `this`.
+
+`summarize` and `transform` get a context. Every request made through it uses the summary's connection settings: the private IP block, `allowedPrivateNetworks`, `proxy`, `agent`, User-Agent, timeouts and size limit. Its functions can be destructured.
 
 | Context              | Description |
 |:---------------------|:------------|

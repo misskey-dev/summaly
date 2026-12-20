@@ -109,7 +109,7 @@ export const summaly = (url: string, options?: SummalyOptions): Promise<SummalyR
 };
 
 /**
- * The whole summary without caching or sharing it: final URL, plugin match, scraping.
+ * The whole summary without caching or sharing it: final URL, plugin match, scraping, transforms.
  * `deps` is handed on for the favicon checks, whose results are cached and shared across summaries.
  * `allowPrivateIp` is the value the summary key was built with, so the transport uses it too.
  * `agentPool` is the summarizer's connection pool.
@@ -129,17 +129,36 @@ async function summarizeUncached(
 		const actualUrl = ctx.options.followRedirects ? await resolveFinalUrl(ctx, url) : url;
 		const target = new URL(actualUrl);
 
-		// The caller's plugins first, so that they can take over URLs a built-in plugin would summarize.
-		const plugins = [...(opts.plugins ?? []), ...builtinPlugins];
-		const match = plugins.find(plugin => plugin.test(target));
-		const result = match ? await match.summarize(createPluginContext(ctx, target)) : null;
-		// A plugin returning null hands the URL over to the generic rules.
-		const summary: Summary = result != null ? completeSummary(result) : await scrapeGeneral(ctx, target);
+		const custom = (opts.plugins ?? []).filter(plugin => plugin.test(target));
+		const builtin = builtinPlugins.filter(plugin => plugin.test(target));
 
+		// The caller's plugins first, so that they can take over URLs a built-in plugin would summarize.
+		const summarizer = [...custom, ...builtin].find(plugin => plugin.summarize !== undefined);
+		const result = summarizer?.summarize ? await summarizer.summarize(createPluginContext(ctx, target)) : null;
+		// A plugin returning null hands the URL over to the generic rules.
+		let summary: Summary = result != null ? completeSummary(result) : await scrapeGeneral(ctx, target);
+
+		// The caller's transforms last, so that they can adjust what a built-in plugin did.
+		for (const { name, transform } of [...builtin, ...custom]) {
+			if (transform) {
+				summary = checkTransformed(name, await transform(summary, createPluginContext(ctx, target)));
+			}
+		}
+
+		// After the transforms, so that no plugin can put a `javascript:` URL in the result.
 		return { ...sanitizeUrls(summary), url: actualUrl };
 	} finally {
 		ctx.transport.close();
 	}
+}
+
+/** The result of a plugin's `transform`, with the fields it left out filled in. Rejects one that is not an object. */
+function checkTransformed(name: string, result: unknown): Summary {
+	if (typeof result !== 'object' || result === null) {
+		throw new TypeError(`Plugin ${name}: transform() must return a summary`);
+	}
+
+	return completeSummary(result as Partial<Summary>);
 }
 
 /**

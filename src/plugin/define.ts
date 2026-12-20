@@ -61,7 +61,7 @@ export type SummalyPluginPage = {
 };
 
 /**
- * What a plugin gets for one summary. Every request made through it uses the summary's connection settings:
+ * What a plugin's `summarize` and `transform` get for one summary. Every request made through it uses the summary's connection settings:
  * the private IP block, `allowedPrivateNetworks`, `proxy`, `agent`, the User-Agent, the timeouts and the size limit.
  * The functions do not depend on `this`, so the context can be destructured.
  */
@@ -90,23 +90,53 @@ export type SummalyPluginContext = {
  */
 export type SummalyPluginResult = Partial<Summary> | null;
 
+/**
+ * A plugin has `summarize`, `transform` or both.
+ */
 export type SummalyPluginDefinition = {
 	/**
 	 * Identifies the plugin. Part of the cache key, so two plugins with the same name must behave the same.
 	 * Must be unique among the plugins of a summary; names starting with `summaly:` are reserved.
 	 */
 	name: string;
-	/** Whether this plugin summarizes `url` (after redirects when `followRedirects` is on). Called without `this`. */
+	/**
+	 * Whether this plugin handles `url` (after redirects when `followRedirects` is on): its `summarize` is a
+	 * candidate to summarize it, and its `transform` is applied to the summary. Called without `this`.
+	 */
 	test: (url: URL) => boolean;
-	/** Summarizes `ctx.url`. Called without `this`. */
-	summarize: (ctx: SummalyPluginContext) => Promise<SummalyPluginResult>;
+	/**
+	 * Summarizes `ctx.url`. Only the first plugin whose `test` matches and that has `summarize` runs it, the caller's
+	 * plugins before the built-in ones. Called without `this`.
+	 */
+	summarize?: (ctx: SummalyPluginContext) => Promise<SummalyPluginResult>;
+	/**
+	 * Adjusts the summary of `ctx.url`, whoever made it (a plugin's `summarize` or the generic rules), and returns
+	 * the new one. Every plugin whose `test` matches and that has `transform` runs it, one after another: the
+	 * built-in plugins first, then the caller's in order, so that the caller's have the last word.
+	 * Gets the summary with every field filled in, and should return every field too (spread the one it got);
+	 * missing fields are filled in as for `summarize`. To fail the summary, throw. Called without `this`.
+	 */
+	transform?: (summary: Summary, ctx: SummalyPluginContext) => Promise<Summary>;
 };
 
-export type SummalyPlugin = Readonly<SummalyPluginDefinition> & {
-	readonly [SUMMALY_PLUGIN]: typeof PLUGIN_API_VERSION;
-};
+/** The functions a plugin can have besides `test`. */
+export type SummalyPluginHook = 'summarize' | 'transform';
 
-function createPlugin(definition: SummalyPluginDefinition, builtin: boolean): SummalyPlugin {
+/** The hooks `D` defines. */
+type HooksOf<D extends SummalyPluginDefinition> = {
+	[K in SummalyPluginHook]: undefined extends D[K] ? never : K;
+}[SummalyPluginHook];
+
+/**
+ * A plugin made by defineSummalyPlugin. `H` names the hooks it is known to have (those its definition gave), so
+ * that `plugin.summarize(ctx)` can be called on a plugin defined with `summarize`.
+ */
+export type SummalyPlugin<H extends SummalyPluginHook = never> =
+	Readonly<SummalyPluginDefinition> & Readonly<Required<Pick<SummalyPluginDefinition, H>>> & {
+		readonly [SUMMALY_PLUGIN]: typeof PLUGIN_API_VERSION;
+	};
+
+function createPlugin<D extends SummalyPluginDefinition>(definition: D, builtin: boolean): SummalyPlugin<HooksOf<D>> {
 	// oxlint-disable-next-line typescript/no-unnecessary-condition -- checked for callers without types
 	if (definition == null || typeof definition !== 'object') {
 		throw new TypeError('defineSummalyPlugin() takes an object');
@@ -120,17 +150,27 @@ function createPlugin(definition: SummalyPluginDefinition, builtin: boolean): Su
 	if (!builtin && name.startsWith(BUILTIN_PLUGIN_PREFIX)) {
 		throw new TypeError(`Plugin names starting with "${BUILTIN_PLUGIN_PREFIX}" are reserved: ${name}`);
 	}
+	const { test, summarize, transform } = definition;
+
 	// oxlint-disable-next-line typescript/no-unnecessary-condition -- checked for callers without types
-	if (typeof definition.test !== 'function' || typeof definition.summarize !== 'function') {
-		throw new TypeError(`Plugin ${name} needs test() and summarize()`);
+	if (typeof test !== 'function') {
+		throw new TypeError(`Plugin ${name} needs test()`);
+	}
+	if (summarize === undefined && transform === undefined) {
+		throw new TypeError(`Plugin ${name} needs summarize() or transform()`);
+	}
+	// oxlint-disable-next-line typescript/no-unnecessary-condition -- checked for callers without types
+	if ((summarize !== undefined && typeof summarize !== 'function') || (transform !== undefined && typeof transform !== 'function')) {
+		throw new TypeError(`Plugin ${name}: summarize and transform must be functions`);
 	}
 
 	return Object.freeze({
 		name,
-		test: definition.test,
-		summarize: definition.summarize,
+		test,
+		...(summarize && { summarize }),
+		...(transform && { transform }),
 		[SUMMALY_PLUGIN]: PLUGIN_API_VERSION,
-	});
+	}) as SummalyPlugin<HooksOf<D>>;
 }
 
 /**
@@ -147,13 +187,23 @@ function createPlugin(definition: SummalyPluginDefinition, builtin: boolean): Su
  * 	},
  * });
  * ```
+ *
+ * A plugin that only adjusts the summary, whoever made it:
+ *
+ * ```ts
+ * export default defineSummalyPlugin({
+ * 	name: 'example-sitename',
+ * 	test: url => url.hostname.endsWith('.example.com'),
+ * 	transform: async summary => ({ ...summary, sitename: 'Example' }),
+ * });
+ * ```
  */
-export function defineSummalyPlugin(definition: SummalyPluginDefinition): SummalyPlugin {
+export function defineSummalyPlugin<D extends SummalyPluginDefinition>(definition: D): SummalyPlugin<HooksOf<D>> {
 	return createPlugin(definition, false);
 }
 
 /** defineSummalyPlugin for the built-in plugins, whose names use the reserved prefix. */
-export function defineBuiltinPlugin(definition: SummalyPluginDefinition): SummalyPlugin {
+export function defineBuiltinPlugin<D extends SummalyPluginDefinition>(definition: D): SummalyPlugin<HooksOf<D>> {
 	return createPlugin(definition, true);
 }
 

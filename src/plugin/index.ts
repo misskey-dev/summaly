@@ -9,6 +9,7 @@ export type {
 	SummalyPluginContext,
 	SummalyPluginDefinition,
 	SummalyPluginFetchInit,
+	SummalyPluginHook,
 	SummalyPluginOptions,
 	SummalyPluginPage,
 	SummalyPluginPageOptions,
