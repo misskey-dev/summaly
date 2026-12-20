@@ -4,7 +4,8 @@ import { MAX_DEPTH } from './head.js';
 export type HtmlDocument = DomHandler['root'];
 
 /**
- * A full DOM of `html`, for the Amazon plugin only, which reads the page body. Everything else uses parseHead.
+ * A full DOM of `html`, for the plugins that read more than the head (Amazon's page body, the post in X's oEmbed
+ * HTML). Everything else uses parseHead.
  * Entities in text and attribute values are decoded, and CRLF and lone CR become LF as the HTML standard's input
  * preprocessing does (htmlparser2 keeps them as they are).
  * The content of `<noscript>` is left out: a browser with scripting enabled does not render it, so a fallback such
