@@ -1,3 +1,6 @@
+import type Summary from '@/summary.js';
+import { general, type GeneralScrapingOptions } from '@/general.js';
+
 const youtubeHosts = new Set([
 	'youtube.com',
 	'www.youtube.com',
@@ -66,4 +69,16 @@ export function withYouTubeStartTime(playerUrl: string, pageUrl: string): string
 	}
 	player.searchParams.set('start', String(seconds));
 	return player.href;
+}
+
+export function test(url: URL): boolean {
+	return youtubeHosts.has(url.hostname);
+}
+
+export async function summarize(url: URL, opts?: GeneralScrapingOptions): Promise<Summary | null> {
+	const summary = await general(url, opts);
+	if (summary?.player.url) {
+		summary.player.url = withYouTubeStartTime(summary.player.url, url.href);
+	}
+	return summary;
 }

@@ -3,7 +3,6 @@ import * as cheerio from 'cheerio';
 import type { default as Summary, Player } from '@/summary.js';
 import { clip } from '@/utils/clip.js';
 import { cleanupTitle } from '@/utils/cleanup-title.js';
-import { withYouTubeStartTime } from '@/utils/youtube-player.js';
 
 import { get, head, scpaping } from '@/utils/got.js';
 
@@ -123,7 +122,7 @@ async function getOEmbedPlayer($: cheerio.CheerioAPI, pageUrl: string): Promise<
 	}
 
 	return {
-		url: withYouTubeStartTime(url, pageUrl),
+		url,
 		width,
 		height,
 		allow: allowedPermissions,
@@ -303,7 +302,7 @@ export async function parseGeneral(_url: URL | string, res: Awaited<ReturnType<t
 		thumbnail: image || null,
 		thumbnailStyle,
 		player: oEmbed ?? {
-			url: playerUrl ? withYouTubeStartTime(playerUrl, url.href) : null,
+			url: playerUrl || null,
 			width: Number.isNaN(playerWidth) ? null : playerWidth,
 			height: Number.isNaN(playerHeight) ? null : playerHeight,
 			allow: ['autoplay', 'encrypted-media', 'fullscreen'],

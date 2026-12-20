@@ -17,7 +17,7 @@ import { expect, test, describe, beforeEach, afterEach } from 'vitest';
 import fastify, { type FastifyInstance } from 'fastify';
 import { summaly, summalyDefaultOptions } from '@/index.js';
 import { StatusError } from '@/utils/status-error.js';
-import { withYouTubeStartTime } from '@/utils/youtube-player.js';
+import { test as youtubePluginTest, withYouTubeStartTime } from '@/plugins/youtube.js';
 
 const _filename = fileURLToPath(import.meta.url);
 const _dirname = dirname(_filename);
@@ -539,6 +539,12 @@ describe('local tests', () => {
 	});
 
 	describe('YouTube start time', () => {
+		test('plugin matches YouTube hosts only', () => {
+			expect(youtubePluginTest(new URL('https://www.youtube.com/watch?v=xxxxxxxxxxx&t=260'))).toBe(true);
+			expect(youtubePluginTest(new URL('https://youtu.be/xxxxxxxxxxx?t=260'))).toBe(true);
+			expect(youtubePluginTest(new URL('https://example.com/watch?t=260'))).toBe(false);
+		});
+
 		const embed = 'https://www.youtube.com/embed/xxxxxxxxxxx?feature=oembed';
 
 		test('carries ?t= seconds over as start', () => {
