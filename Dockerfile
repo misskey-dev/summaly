@@ -2,7 +2,7 @@
 
 # Node.js version used for building and running
 # Must match .node-version (checked in CI)
-ARG NODE_VERSION=26.13.1
+ARG NODE_VERSION=26.15.1
 
 # ---- build: install all dependencies and build the server bundle ----
 # Runs on the build machine's platform even when building for another platform (e.g. linux/arm64 on an amd64
