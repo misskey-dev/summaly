@@ -1,6 +1,7 @@
 import type { CacheEntry, InflightCoordinator, SerializedError, SummaryCache } from '@/cache/types.js';
 import { StatusError } from '@/http/status-error.js';
 import type { SummalyResult } from '@/types.js';
+import { truncate } from '@/util/string.js';
 
 /** The cache and in-flight sharing a summary uses; null when the caller gave none. */
 export type CoalesceDeps = {
@@ -12,7 +13,7 @@ export type CoalesceDeps = {
 const MAX_ERROR_MESSAGE_LENGTH = 1024;
 
 function clip(message: string): string {
-	return message.length > MAX_ERROR_MESSAGE_LENGTH ? message.slice(0, MAX_ERROR_MESSAGE_LENGTH) : message;
+	return truncate(message, MAX_ERROR_MESSAGE_LENGTH);
 }
 
 /** The message is clipped to MAX_ERROR_MESSAGE_LENGTH; every caller gets the error rebuilt from this form. */
