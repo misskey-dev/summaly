@@ -20,9 +20,9 @@ const STATUS_PATH = /^\/(?:i\/web|\w+)\/status(?:es)?\/(\d+)(?:\/|$)/;
 
 const OEMBED_ENDPOINT = 'https://publish.x.com/oembed';
 
-/** The ID of the post an https URL on X points to, or null when it is not a post. */
+/** The ID of the post a URL on X points to, or null when it is not a post. */
 export function parseStatusId(url: URL): string | null {
-	if (url.protocol !== 'https:' || !HOSTNAMES.has(url.hostname)) {
+	if (!HOSTNAMES.has(url.hostname)) {
 		return null;
 	}
 
