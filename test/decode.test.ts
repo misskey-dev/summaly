@@ -121,11 +121,35 @@ describe('detectEncoding', () => {
 		expect(detectSpy).not.toHaveBeenCalled();
 	});
 
-	test('宣言のない ISO-2022-JP（7 ビット）も判定できる', () => {
-		const html = ascii('<html><head><title>\x1b$BF|K\\8l$N%?%$%H%k!V%F%9%H!W\x1b(B</title></head></html>');
+	test('ANSI カラーコードが後方にあっても UTF-8 の日本語を保持する', () => {
+		const html = Buffer.from('<style>' + 'a{b:c}'.repeat(3000) + '</style><title>日本語</title><pre>\x1b[31m' +
+			'the '.repeat(5000) + '\x1b[0m</pre>');
+
+		expect(decodeHtml(html)).toContain('<title>日本語</title>');
+		expect(detectSpy).not.toHaveBeenCalled();
+	});
+
+	test('ANSI の ESC だけで UTF-8 でなければ本文全体で判定する', () => {
+		const html = Buffer.concat([ascii('\x1b[31m' + ' '.repeat(18000)), SJIS_HTML_WITHOUT_META]);
+
+		expect(decodeHtml(html)).toContain(SJIS_TITLE);
+		expect(detectSpy.mock.calls[0][0].length).toBe(html.length);
+	});
+
+	test('ANSI の ESC を読み飛ばし、後続の ISO-2022-JP の切り替えを探す', () => {
+		const html = ascii('\x1b[0m' + ' '.repeat(18000) + '<title>\x1b$BF|K\\8l$N%?%$%H%k!V%F%9%H!W\x1b(B</title>');
+
+		// ANSI is invalid in a strict ISO-2022-JP stream. Check where detection starts.
+		expect(detectEncoding(html)).toBe('iso-2022-jp');
+		expect(detectSpy.mock.calls[0][0].subarray(0, 3)).toEqual(ascii('\x1b$B'));
+	});
+
+	test.each([0, 16364, 18000])('先頭に ASCII が %d バイトある ISO-2022-JP（7 ビット）も判定できる', padding => {
+		const html = ascii(' '.repeat(padding) + '<html><head><title>\x1b$BF|K\\8l$N%?%$%H%k!V%F%9%H!W\x1b(B</title></head></html>');
 
 		expect(detectEncoding(html)).toBe('iso-2022-jp');
 		expect(decodeHtml(html)).toContain('日本語のタイトル「テスト」');
+		expect(detectSpy.mock.calls[0][0].length).toBeLessThanOrEqual(16 * 1024);
 	});
 });
 

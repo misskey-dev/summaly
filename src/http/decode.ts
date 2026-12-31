@@ -1,3 +1,4 @@
+import { isAscii } from 'node:buffer';
 import { detect } from 'chardet';
 
 /** How far into the body `<meta charset>` is looked for. The HTML spec prescans 1024 bytes; this is more lenient. */
@@ -107,42 +108,47 @@ function strictUtf8(body: Buffer): string | null {
 	}
 }
 
-/** ESC, which the 7-bit ISO-2022 encodings (such as ISO-2022-JP) use to switch character sets; HTML has none. */
-const ESC = 0x1b;
+/** Find an ISO-2022-JP character set switch, skipping unrelated escapes such as ANSI colors. */
+function findIso2022JpEscape(body: Buffer): number {
+	for (let i = body.indexOf(0x1b); i !== -1; i = body.indexOf(0x1b, i + 1)) {
+		// ESC $ @, ESC $ B (JIS X 0208) or ESC ( B, ESC ( J, ESC ( I (ASCII, Roman, Katakana).
+		const second = body[i + 1];
+		const third = body[i + 2];
 
-/** Whether the bytes hold anything but plain ASCII text: a byte of 0x80 or above, or an ISO-2022 escape. */
-function hasNonAscii(bytes: Uint8Array): boolean {
-	for (const byte of bytes) {
-		if (byte >= 0x80 || byte === ESC) {
-			return true;
+		if ((second === 0x24 && (third === 0x40 || third === 0x42)) ||
+			(second === 0x28 && (third === 0x42 || third === 0x4a || third === 0x49))) {
+			return i;
 		}
 	}
 
-	return false;
+	return -1;
 }
 
-function fromDetection(body: Buffer): Resolved | null {
+function fromDetection(body: Buffer, asUtf8: () => Resolved | null): Resolved | null {
 	if (body.length === 0) {
 		return null;
 	}
-	const sample = body.subarray(0, CHARDET_SAMPLE_BYTES);
+	let sample = body.subarray(0, CHARDET_SAMPLE_BYTES);
 
-	// Checked here rather than through chardet's answer: chardet may call an ASCII-only sample ISO-8859-1.
-	if (hasNonAscii(sample)) {
-		const sampled = detect(sample);
-		const encoding = sampled ? canonicalEncoding(sampled) : null;
+	// chardet may call a plain ASCII sample ISO-8859-1 even if the rest is in another encoding.
+	if (isAscii(sample)) {
+		const escape = findIso2022JpEscape(body);
 
-		return encoding ? { encoding } : null;
+		if (escape === -1) {
+			const utf8 = asUtf8();
+
+			if (utf8) {
+				return utf8;
+			}
+			// Only pay for full detection when the prefix gives no clues and the body is invalid UTF-8.
+			sample = body;
+		} else {
+			// A late ISO-2022-JP escape would pass UTF-8 validation. Sample from that escape instead.
+			sample = body.subarray(escape, escape + CHARDET_SAMPLE_BYTES);
+		}
 	}
-	// An ASCII-only sample says nothing about the rest. Most such pages are UTF-8, which is cheap to confirm;
-	// otherwise fall back to detecting on the whole body (slow, but only for undeclared non-UTF-8 pages).
-	const text = strictUtf8(body);
-
-	if (text !== null) {
-		return { encoding: 'utf-8', text };
-	}
-	const whole = detect(body);
-	const encoding = whole ? canonicalEncoding(whole) : null;
+	const detected = detect(sample);
+	const encoding = detected ? canonicalEncoding(detected) : null;
 
 	return encoding ? { encoding } : null;
 }
@@ -157,7 +163,7 @@ function fromDetection(body: Buffer): Resolved | null {
  * - windows-1252 (ISO-8859-1) in the content-type, often a server's default, comes after the page's own clues
  *   (its meta, then detection).
  *
- * chardet sees only a sample: running it on a whole page would dominate the cost of a summary.
+ * Normally chardet sees only a sample, as running it on a whole page can dominate the cost of a summary.
  */
 function resolve(body: Buffer, contentType: string | undefined): Resolved {
 	const bom = fromBom(body);
@@ -169,7 +175,9 @@ function resolve(body: Buffer, contentType: string | undefined): Resolved {
 	// Decoded at most once: a valid result is the text of the page, so it is not decoded again.
 	let utf8: string | null | undefined;
 	const asUtf8 = (): Resolved | null => {
-		utf8 ??= strictUtf8(body);
+		if (utf8 === undefined) {
+			utf8 = strictUtf8(body);
+		}
 
 		return utf8 === null ? null : { encoding: 'utf-8', text: utf8 };
 	};
@@ -198,7 +206,7 @@ function resolve(body: Buffer, contentType: string | undefined): Resolved {
 		return { encoding: meta };
 	}
 
-	return fromDetection(body) ?? { encoding: header === 'windows-1252' ? header : 'utf-8' };
+	return fromDetection(body, asUtf8) ?? { encoding: header === 'windows-1252' ? header : 'utf-8' };
 }
 
 /** The WHATWG canonical name of the encoding of an HTML body (see resolve). */
