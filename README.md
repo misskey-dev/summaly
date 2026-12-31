@@ -281,7 +281,7 @@ import myTransform from './my-transform.js';
 await summaly(url, { plugins: [myPlugin, myTransform] });
 ```
 
-* `test` is called with the URL after redirects.
+* `test` is called with the URL after redirects. It may also be called with the URL before them, which only decides how the redirects are followed, so it should depend on nothing but the URL.
 * Plugins with `summarize` are tried in order, before the built-in ones. The first whose `test` returns true summarizes the URL; a plugin with only `transform` never takes it over.
 * `summarize` returns a summary, or `null` to leave the URL to the generic rules. Fields it leaves out are filled in (`null`, an empty player, `sensitive: false`). Throw to fail the summary.
 * Then every plugin with `transform` whose `test` returns true adjusts the summary in turn: the built-in ones first, then yours in order, so that yours have the last word.
