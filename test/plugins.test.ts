@@ -10,6 +10,7 @@ import { amazon } from '@/builtin-plugins/amazon.js';
 import { bluesky } from '@/builtin-plugins/bluesky.js';
 import { branchioDeeplinks } from '@/builtin-plugins/branchio-deeplinks.js';
 import { builtinPlugins } from '@/builtin-plugins/list.js';
+import { parseStatusId, twitter } from '@/builtin-plugins/twitter.js';
 import { wikipedia } from '@/builtin-plugins/wikipedia.js';
 import { parseStartTime, youtube } from '@/builtin-plugins/youtube.js';
 import type { SummalyOptions } from '@/types.js';
@@ -118,12 +119,39 @@ describe('test()', () => {
 	test.each(youtubeCases)('youtube: %s → %s', (url, expected) => {
 		expect(youtube.test(new URL(url))).toBe(expected);
 	});
+
+	const twitterCases: [string, string | null][] = [
+		['https://x.com/XDevelopers/status/1234567890', '1234567890'],
+		['https://twitter.com/XDevelopers/status/1234567890', '1234567890'],
+		['https://www.x.com/XDevelopers/status/1234567890', '1234567890'],
+		['https://www.twitter.com/XDevelopers/status/1234567890', '1234567890'],
+		['https://mobile.x.com/XDevelopers/status/1234567890', '1234567890'],
+		['https://mobile.twitter.com/XDevelopers/status/1234567890', '1234567890'],
+		['https://x.com/XDevelopers/status/1234567890?s=20&t=abc', '1234567890'],
+		['https://x.com/XDevelopers/status/1234567890/photo/1', '1234567890'],
+		['https://x.com/XDevelopers/statuses/1234567890', '1234567890'],
+		['https://x.com/i/status/1234567890', '1234567890'],
+		['https://x.com/i/web/status/1234567890', '1234567890'],
+		['https://x.com/XDevelopers', null],
+		['https://x.com/XDevelopers/status/', null],
+		['https://x.com/XDevelopers/status/abc', null],
+		['https://x.com/XDevelopers/status/123abc', null],
+		['https://x.com/a/b/status/1234567890', null],
+		['https://x.com/home', null],
+		['https://x.com.example/XDevelopers/status/1234567890', null],
+		['https://api.x.com/XDevelopers/status/1234567890', null],
+	];
+
+	test.each(twitterCases)('twitter: %s → %s', (url, expected) => {
+		expect(parseStatusId(new URL(url))).toBe(expected);
+		expect(twitter.test(new URL(url))).toBe(expected !== null);
+	});
 });
 
 describe('builtinPlugins', () => {
-	test('amazon, bluesky, wikipedia, branchio, youtube の順で、名前は summaly: で始まる', () => {
-		expect(builtinPlugins).toEqual([amazon, bluesky, wikipedia, branchioDeeplinks, youtube]);
-		expect(builtinPlugins.map(p => p.name)).toEqual(['summaly:amazon', 'summaly:bluesky', 'summaly:wikipedia', 'summaly:branchio-deeplinks', 'summaly:youtube']);
+	test('amazon, bluesky, wikipedia, branchio, youtube, twitter の順で、名前は summaly: で始まる', () => {
+		expect(builtinPlugins).toEqual([amazon, bluesky, wikipedia, branchioDeeplinks, youtube, twitter]);
+		expect(builtinPlugins.map(p => p.name)).toEqual(['summaly:amazon', 'summaly:bluesky', 'summaly:wikipedia', 'summaly:branchio-deeplinks', 'summaly:youtube', 'summaly:twitter']);
 	});
 });
 
@@ -334,6 +362,93 @@ describe('youtube', () => {
 		const transformed = await youtube.transform(summary, createPluginContext(ctx, new URL('https://www.youtube.com/watch?v=ID&t=260')));
 
 		expect(transformed).toBe(summary);
+	});
+});
+
+describe('twitter', () => {
+	const oembed = (overrides: Record<string, unknown> = {}) => JSON.stringify({
+		url: 'https://x.com/XDevelopers/status/1234567890',
+		author_name: 'Developers',
+		author_url: 'https://x.com/XDevelopers',
+		html: '<blockquote class="twitter-tweet" data-dnt="true"><p lang="ja" dir="ltr">1 行目 &amp; <a href="https://x.com/hashtag/tag?src=hash">#tag</a><br><br>3 行目 <a href="https://t.co/abc">pic.x.com/abc</a></p>&mdash; Developers (@XDevelopers) <a href="https://x.com/XDevelopers/status/1234567890?ref_src=twsrc%5Etfw">December 21, 2026</a></blockquote>\n\n',
+		width: 550,
+		height: null,
+		type: 'rich',
+		cache_age: '3153600000',
+		provider_name: 'X',
+		provider_url: 'https://x.com',
+		version: '1.0',
+		...overrides,
+	});
+
+	test('oEmbed API を omit_script で取得し、本文と投稿者から要約する', async () => {
+		const { ctx, received } = await loopback((_req, res) => send(res, oembed(), 'application/json; charset=utf-8'));
+
+		const summary = await twitter.summarize(createPluginContext(ctx, new URL('https://twitter.com/someone/status/1234567890/photo/1?s=20')));
+
+		expect(summary).toEqual({
+			title: 'Developers (@XDevelopers)',
+			icon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+			description: '1 行目 & #tag\n\n3 行目 pic.x.com/abc',
+			thumbnail: null,
+			thumbnailStyle: null,
+			player: { url: null, width: null, height: null, allow: [] },
+			sitename: 'X',
+			activityPub: null,
+			fediverseCreator: null,
+		});
+		expect(received).toHaveLength(1);
+		expect(received[0]).toMatchObject({ method: 'GET', host: 'publish.x.com' });
+		const query = new URL(received[0].url, 'https://publish.x.com').searchParams;
+
+		expect(new URL(received[0].url, 'https://publish.x.com').pathname).toBe('/oembed');
+		expect(query.get('url')).toBe('https://x.com/i/status/1234567890');
+		expect(query.get('omit_script')).toBe('true');
+		expect(query.get('dnt')).toBe('true');
+		expect(received[0].headers['user-agent']).toBe(ctx.options.userAgent);
+	});
+
+	test('本文は 300 文字で切る', async () => {
+		const html = `<blockquote class="twitter-tweet"><p>${'あ'.repeat(310)}</p>&mdash; A (@a)</blockquote>`;
+		const { ctx } = await loopback((_req, res) => send(res, oembed({ html }), 'application/json'));
+
+		const summary = await twitter.summarize(createPluginContext(ctx, new URL('https://x.com/a/status/1')));
+
+		expect(summary?.description).toBe('あ'.repeat(300) + '...');
+	});
+
+	test('投稿者の名前や URL、本文、provider_name がなくても欠けたまま要約する', async () => {
+		const { ctx } = await loopback((_req, res) => send(res, JSON.stringify({ html: '<blockquote class="twitter-tweet"><p></p></blockquote>' }), 'application/json'));
+
+		const summary = await twitter.summarize(createPluginContext(ctx, new URL('https://x.com/a/status/1')));
+
+		expect(summary).toMatchObject({ title: null, description: null, sitename: 'X' });
+	});
+
+	test.each([
+		['author_name だけ', { author_url: 'not a url' }, 'Developers'],
+		['author_url だけ', { author_name: ' ' }, '@XDevelopers'],
+	])('%s なら title はそれだけ', async (_label, overrides, title) => {
+		const { ctx } = await loopback((_req, res) => send(res, oembed(overrides), 'application/json'));
+
+		const summary = await twitter.summarize(createPluginContext(ctx, new URL('https://x.com/a/status/1')));
+
+		expect(summary?.title).toBe(title);
+	});
+
+	test.each([
+		['html がない', JSON.stringify({ author_name: 'A' })],
+		['オブジェクトでない', 'null'],
+	])('%s なら fetch failed', async (_label, body) => {
+		const { ctx } = await loopback((_req, res) => send(res, body, 'application/json'));
+
+		await expect(twitter.summarize(createPluginContext(ctx, new URL('https://x.com/a/status/1')))).rejects.toThrow('fetch failed');
+	});
+
+	test('削除された投稿など、oEmbed API が 404 なら StatusError', async () => {
+		const { ctx } = await loopback((_req, res) => res.writeHead(404).end());
+
+		await expect(twitter.summarize(createPluginContext(ctx, new URL('https://x.com/a/status/1')))).rejects.toBeInstanceOf(StatusError);
 	});
 });
 
