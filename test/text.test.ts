@@ -10,6 +10,17 @@ describe('clip', () => {
 		expect(clip('abcdef', 3)).toBe('abc...');
 	});
 
+	test('サロゲートペアの途中では切らず、そのペアごと落とす', () => {
+		expect(clip('ab😀cd', 3)).toBe('ab...');
+		expect(clip('ab😀cd', 4)).toBe('ab😀...');
+		expect(clip('😀😀😀', 1)).toBe('...');
+	});
+
+	test('上限ちょうどで終わるサロゲートペアは残す', () => {
+		expect(clip('a😀', 3)).toBe('a😀');
+		expect(clip('a😀b', 3)).toBe('a😀...');
+	});
+
 	test('空文字列や空白だけの文字列は手を付けずに返す', () => {
 		expect(clip('', 3)).toBe('');
 		expect(clip('     ', 3)).toBe('     ');

@@ -490,6 +490,17 @@ describe('runCoalesced', () => {
 		expect(thrown.statusCode).toBe(500);
 	});
 
+	test('エラーのメッセージを切り詰めるとき、サロゲートペアの途中では切らない', async () => {
+		const cache = new JsonCache();
+		const deps = { cache, coordinator: null };
+
+		const thrown = await runCoalesced(deps, () => 'k', async () => {
+			throw new Error('x'.repeat(1023) + '😀'.repeat(10));
+		}).catch((e: unknown) => e) as Error;
+
+		expect(thrown.message).toBe('x'.repeat(1023));
+	});
+
 	// The key (canonical serialization + SHA-256) is only read by the cache and the coordinator.
 	test('キャッシュも coordinator もなければ key を作らず、結果とエラーをそのまま返す', async () => {
 		const key = vi.fn(() => 'k');

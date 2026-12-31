@@ -1,9 +1,13 @@
+import { truncate } from '@/util/string.js';
 
 function isBlank(s: string | null | undefined): boolean {
 	return s == null || s.trim() === '';
 }
 
-/** Trims `s` and cuts it to `max` characters, appending `...` when cut. Blank input is returned as is. */
+/**
+ * Trims `s` and cuts it to `max` characters (UTF-16 code units), appending `...` when cut. A surrogate pair the cut
+ * would split is left out whole. Blank input is returned as is.
+ */
 export function clip(s: string, max: number): string {
 	if (isBlank(s)) {
 		return s;
@@ -11,7 +15,7 @@ export function clip(s: string, max: number): string {
 
 	const trimmed = s.trim();
 
-	return trimmed.length > max ? trimmed.slice(0, max) + '...' : trimmed;
+	return trimmed.length > max ? truncate(trimmed, max) + '...' : trimmed;
 }
 
 /** Escapes `s` for use as a literal inside a (non-unicode) RegExp. Uses RegExp.escape where it exists (Node 24+). */
