@@ -4,5 +4,3 @@ allowBuilds:
 minimumReleaseAge: 10080
 minimumReleaseAgeStrict: false
 minimumReleaseAgeExclude:
-  # Renovate security update: fastify@5.12.6
-  - fastify@5.12.6
