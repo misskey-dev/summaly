@@ -97,6 +97,25 @@ describe('parseHead', () => {
 			expect(parseHead('<body><math><title>M</title></math><title>Page</title></body>').title).toBe('Page');
 		});
 
+		test.each([
+			'<body><svg><p>x</p><title>Page</title></body>',
+			'<body><math><div>x</div><title>Page</title></body>',
+			'<svg><g><svg><p>x</p><svg><title>Icon</title></svg><title>Page</title>',
+			'<svg><font color="red">x</font><title>Page</title>',
+		])('HTML に戻った後の title を読む %s', html => {
+			expect(parseHead(html).title).toBe('Page');
+		});
+
+		test.each([
+			'<svg><foreignObject><p>x</p></foreignObject><title>Icon</title></svg>',
+			'<svg><desc><span>x</span></desc><title>Icon</title></svg>',
+			'<math><mtext><span>x</span></mtext><title>Formula</title></math>',
+			'<math><annotation-xml encoding="text/html"><p>x</p></annotation-xml><title>Formula</title></math>',
+			'<svg><font><title>Icon</title></font></svg>',
+		])('SVG・MathML 内の HTML や属性のない font では外に出ない %s', html => {
+			expect(parseHead(html + '<title>Page</title>').title).toBe('Page');
+		});
+
 		test('自己終了の <svg/> の後の title は読む', () => {
 			expect(parseHead('<head><svg/><title>Page</title></head>').title).toBe('Page');
 		});
