@@ -102,6 +102,8 @@ export type SummalyPluginDefinition = {
 	/**
 	 * Whether this plugin handles `url` (after redirects when `followRedirects` is on): its `summarize` is a
 	 * candidate to summarize it, and its `transform` is applied to the summary. Called without `this`.
+	 * May be called more than once per summary, and also with the URL before redirects, which only decides how the
+	 * final URL is looked up.
 	 */
 	test: (url: URL) => boolean;
 	/**

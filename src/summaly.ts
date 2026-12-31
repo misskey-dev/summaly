@@ -1,13 +1,14 @@
 import { buildRequestKey } from '@/cache/key.js';
 import { type CoalesceDeps, runCoalesced } from '@/cache/run.js';
 import { type ScrapeContext, createScrapeContext, fetchWithContext, fixOptions } from '@/context.js';
-import { scrapeGeneral } from '@/extract/general.js';
+import { type Page, pageRequest, scrapeGeneral, summarizePage, toPage } from '@/extract/general.js';
 import { sanitizeUrls } from '@/extract/urls.js';
 import { privateIpAllowedByEnv } from '@/http/address-guard.js';
 import { GuardedAgentPool } from '@/http/agent-pool.js';
 import { completeSummary, createPluginContext } from '@/plugin/context.js';
 import { assertPlugins } from '@/plugin/define.js';
 import { builtinPluginNames, builtinPlugins } from '@/builtin-plugins/list.js';
+import type { SummalyPlugin } from '@/plugin/define.js';
 import type { Summary, SummalyOptions, SummalyResult } from '@/types.js';
 
 /**
@@ -126,17 +127,20 @@ async function summarizeUncached(
 	// The requests of this call share the transport's connections. Guarded connections that completed their responses
 	// stay idle in the summarizer's pool for later calls; proxy connections end with the call (see Transport#close).
 	try {
-		const actualUrl = ctx.options.followRedirects ? await resolveFinalUrl(ctx, url) : url;
+		// The caller's plugins first, so that they can take over URLs a built-in plugin would summarize.
+		const summarizers = [...opts.plugins ?? [], ...builtinPlugins].filter(plugin => plugin.summarize !== undefined);
+		const { url: actualUrl, page } = ctx.options.followRedirects ? await followRedirects(ctx, url, summarizers) : { url, page: null };
 		const target = new URL(actualUrl);
 
 		const custom = (opts.plugins ?? []).filter(plugin => plugin.test(target));
 		const builtin = builtinPlugins.filter(plugin => plugin.test(target));
 
-		// The caller's plugins first, so that they can take over URLs a built-in plugin would summarize.
 		const summarizer = [...custom, ...builtin].find(plugin => plugin.summarize !== undefined);
 		const result = summarizer?.summarize ? await summarizer.summarize(createPluginContext(ctx, target)) : null;
 		// A plugin returning null hands the URL over to the generic rules.
-		let summary: Summary = result != null ? completeSummary(result) : await scrapeGeneral(ctx, target);
+		let summary: Summary = result != null ? completeSummary(result) :
+			page ? await summarizePage(ctx, target, page) :
+			await scrapeGeneral(ctx, target);
 
 		// The caller's transforms last, so that they can adjust what a built-in plugin did.
 		for (const { name, transform } of [...builtin, ...custom]) {
@@ -159,6 +163,28 @@ function checkTransformed(name: string, result: unknown): Summary {
 	}
 
 	return completeSummary(result as Partial<Summary>);
+}
+
+/**
+ * Finds the final URL of `url`, and gets the page on the way when no plugin summarizes it.
+ * - When one of `summarizers` takes `url` itself, a HEAD finds the final URL, so that a plugin that reads an API
+ *   instead of the page never has the page fetched.
+ * - Otherwise the page is fetched with GET right away, and the response at the end of the redirects is the page to
+ *   summarize: one request less than a HEAD and then a GET. When one of `summarizers` takes the final URL, the body is
+ *   dropped unread whatever its status, as the plugin fetches what it needs itself. A failed GET fails the summary.
+ */
+async function followRedirects(ctx: ScrapeContext, url: string, summarizers: readonly SummalyPlugin[]): Promise<{ url: string; page: Page | null }> {
+	const requested = new URL(url);
+
+	if (summarizers.some(plugin => plugin.test(requested))) {
+		return { url: await resolveFinalUrl(ctx, url), page: null };
+	}
+	const res = await fetchWithContext(ctx, {
+		...pageRequest(ctx, url),
+		onFinalUrl: finalUrl => (summarizers.some(plugin => plugin.test(finalUrl)) ? 'drop' : undefined),
+	});
+
+	return { url: res.url, page: res.dropped ? null : toPage(res) };
 }
 
 /**

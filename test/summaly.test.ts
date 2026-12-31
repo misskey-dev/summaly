@@ -302,23 +302,19 @@ describe('プライベート IP の扱いとプロバイダ', () => {
 
 		expect(summaryA.title).toBe('A');
 		expect(summaryB.title).toBe('B');
-		// HEAD (final URL), GET (page) and HEAD (/favicon.ico) each went through the caller's own agent only.
-		expect(a.ports.length).toBeGreaterThanOrEqual(3);
-		expect(b.ports.length).toBeGreaterThanOrEqual(3);
+		// GET (page) and HEAD (/favicon.ico) each went through the caller's own agent only.
+		expect(a.ports.length).toBeGreaterThanOrEqual(2);
+		expect(b.ports.length).toBeGreaterThanOrEqual(2);
 		expect(a.ports.every(port => port === portA)).toBe(true);
 		expect(b.ports.every(port => port === portB)).toBe(true);
 	});
 
-	test('最終 URL 解決の HEAD もリダイレクト先がプライベート IP なら拒否される', async ({ skip }) => {
-		let targetHits = 0;
-		const target = await serve((_req, res) => {
-			targetHits++;
-			sendWithLength(res, Buffer.from('<html><head><title>secret</title></head></html>'));
-		}, '127.0.0.1');
+	/** An origin on 127.0.0.2 that redirects `/` to `target` (for `method` only, if given); skips where 127.0.0.2 is missing. */
+	async function redirectingTo(target: string, skip: (note: string) => void, method?: string): Promise<{ origin: string; methods: string[] }> {
 		const methods: string[] = [];
 		const origin = await serve((req, res) => {
 			methods.push(`${req.method} ${req.url}`);
-			if (req.method === 'HEAD' && req.url === '/') {
+			if (req.url === '/' && (method === undefined || req.method === method)) {
 				res.writeHead(302, { location: `${target}/` });
 				res.end();
 			} else if (req.url === '/') {
@@ -333,26 +329,66 @@ describe('プライベート IP の扱いとプロバイダ', () => {
 			throw e;
 		});
 
-		const summary = await summaly(`${origin}/`, { allowedPrivateNetworks: ['127.0.0.2/32'] });
+		return { origin, methods };
+	}
+
+	test('ページの GET のリダイレクト先がプライベート IP なら、接続する前に拒否する', async ({ skip }) => {
+		let targetHits = 0;
+		const target = await serve((_req, res) => {
+			targetHits++;
+			sendWithLength(res, Buffer.from('<html><head><title>secret</title></head></html>'));
+		}, '127.0.0.1');
+		const { origin, methods } = await redirectingTo(target, skip);
+
+		const e = await summaly(`${origin}/`, { allowedPrivateNetworks: ['127.0.0.2/32'] }).catch((e: unknown) => e);
+
+		expect(e).toBeInstanceOf(StatusError);
+		expect((e as StatusError).message).toBe('Private IP rejected 127.0.0.1');
+		expect(methods).toEqual(['GET /']);
+		expect(targetHits).toBe(0);
+	});
+
+	test('最終 URL 解決の HEAD もリダイレクト先がプライベート IP なら拒否され、元の URL のままプラグインに渡る', async ({ skip }) => {
+		let targetHits = 0;
+		const target = await serve((_req, res) => {
+			targetHits++;
+			res.end();
+		}, '127.0.0.1');
+		const { origin, methods } = await redirectingTo(target, skip, 'HEAD');
+		const urls: string[] = [];
+		// A plugin for the origin's URLs, so the final URL is resolved with a HEAD.
+		const plugin = defineSummalyPlugin({
+			name: 'origin',
+			test: url => url.hostname === '127.0.0.2',
+			summarize: async ({ url }) => {
+				urls.push(url.href);
+
+				return { title: 'plugin' };
+			},
+		});
+
+		const summary = await summaly(`${origin}/`, { plugins: [plugin], allowedPrivateNetworks: ['127.0.0.2/32'] });
 
 		// The HEAD's redirect to 127.0.0.1 is rejected before connecting, so the original URL is used (as on any HEAD failure).
-		expect(methods[0]).toBe('HEAD /');
+		expect(methods).toEqual(['HEAD /']);
 		expect(targetHits).toBe(0);
 		expect(summary.url).toBe(`${origin}/`);
-		expect(summary.title).toBe('origin');
+		expect(urls).toEqual([`${origin}/`]);
 	});
 
 	test('既定 UA は DEFAULT_BOT_UA', async () => {
 		const content = fixture('htmls/basic.html');
 		const uas: (string | undefined)[] = [];
-		const host = await serve(onlyRoot((req, res) => {
+		const page = onlyRoot((_req, res) => sendWithLength(res, content));
+		const host = await serve((req, res) => {
 			uas.push(req.headers['user-agent']);
-			sendWithLength(res, content);
-		}));
+			page(req, res);
+		});
 
 		await summaly(host, { allowedPrivateNetworks });
 
 		expect(DEFAULT_BOT_UA).toMatch(/^SummalyBot\//);
+		// The page GET and the favicon HEAD.
 		expect(uas.length).toBeGreaterThanOrEqual(2);
 		expect(uas.every(ua => ua === DEFAULT_BOT_UA)).toBe(true);
 	});
@@ -637,5 +673,195 @@ describe('プライベート IP の扱いとプロバイダ', () => {
 		await expect(summaly('https://example.com/', { plugins: [a, b] })).rejects.toThrow('Duplicate plugin name: dup');
 		expect(() => createSummaly({ plugins: [a, b] })).toThrow(TypeError);
 		expect(() => createSummaly({ plugins: [{ ...a, [Symbol.for('summaly.plugin')]: 2 } as unknown as SummalyPlugin] })).toThrow('another version');
+	});
+});
+
+describe('最終 URL の解決とページの取得', () => {
+	const PAGE = Buffer.from('<html><head><title>page</title></head><body></body></html>');
+
+	/** A plugin for the URLs whose path starts with `prefix`; records the URLs it summarizes. */
+	function pathPlugin(prefix: string, result: SummalyPluginResult = { title: 'from plugin' }): { plugin: SummalyPlugin; urls: string[] } {
+		const urls: string[] = [];
+		const plugin = defineSummalyPlugin({
+			name: 'path',
+			test: url => url.pathname.startsWith(prefix),
+			summarize: async ({ url }) => {
+				urls.push(url.href);
+
+				return result;
+			},
+		});
+
+		return { plugin, urls };
+	}
+
+	/** Records `METHOD path` of the page requests (the favicon check is left out) and the connections. */
+	async function recordingServer(handler: Handler): Promise<{ host: string; requests: string[]; connections: () => number }> {
+		const requests: string[] = [];
+		const sockets = new Set<unknown>();
+		const host = await serve((req, res) => {
+			sockets.add(req.socket);
+			if (req.url !== '/favicon.ico') {
+				requests.push(`${req.method} ${req.url}`);
+			}
+			handler(req, res);
+		});
+
+		return { host, requests, connections: () => sockets.size };
+	}
+
+	/** Redirects `/short*` to `/target*`, and answers anything else with `handler`. */
+	function shortUrls(handler: Handler): Handler {
+		return (req, res) => {
+			if (req.url?.startsWith('/short')) {
+				res.writeHead(302, { location: `/target${req.url.slice('/short'.length)}`, 'content-length': 0 }).end();
+			} else {
+				handler(req, res);
+			}
+		};
+	}
+
+	test('プラグインに当たらない URL は HEAD を送らず、GET でリダイレクトをたどった応答をそのまま要約する', async () => {
+		const page = Buffer.from('<html><head><title>page</title><meta property="og:image" content="image.png"></head></html>');
+		const { host, requests } = await recordingServer((req, res) => {
+			if (req.url === '/') {
+				res.writeHead(302, { location: '/dir/page', 'content-length': 0 }).end();
+			} else if (req.url === '/dir/page') {
+				sendWithLength(res, page);
+			} else {
+				res.writeHead(404, { 'content-length': 0 }).end();
+			}
+		});
+
+		const summary = await summaly(`${host}/`, { allowedPrivateNetworks });
+
+		expect(summary.title).toBe('page');
+		expect(summary.url).toBe(`${host}/dir/page`);
+		// Relative links are resolved against the final URL.
+		expect(summary.thumbnail).toBe(`${host}/dir/image.png`);
+		expect(requests).toEqual(['GET /', 'GET /dir/page']);
+	});
+
+	test('transform だけのプラグインに当たる URL でも HEAD を送らない', async () => {
+		const { host, requests } = await recordingServer((_req, res) => sendWithLength(res, PAGE));
+		const plugin = defineSummalyPlugin({
+			name: 'transform-only',
+			test: () => true,
+			transform: async summary => ({ ...summary, sitename: 'transformed' }),
+		});
+
+		const summary = await summaly(`${host}/`, { plugins: [plugin], allowedPrivateNetworks });
+
+		expect(summary).toMatchObject({ title: 'page', sitename: 'transformed' });
+		expect(requests).toEqual(['GET /']);
+	});
+
+	test('GET のリダイレクト先がプラグインに当たれば、本文を使わずに最終 URL をプラグインに渡す', async () => {
+		const { plugin, urls } = pathPlugin('/target');
+		const { host, requests, connections } = await recordingServer(shortUrls((_req, res) => sendWithLength(res, PAGE)));
+
+		const summary = await summaly(`${host}/short-1`, { plugins: [plugin], allowedPrivateNetworks });
+
+		expect(summary).toMatchObject({ title: 'from plugin', url: `${host}/target-1` });
+		expect(urls).toEqual([`${host}/target-1`]);
+		expect(requests).toEqual(['GET /short-1', 'GET /target-1']);
+		// The short body of the dropped response was read to its end, so its connection serves the next summary.
+		await summaly(`${host}/short-2`, { plugins: [plugin], allowedPrivateNetworks });
+		expect(connections()).toBe(1);
+	});
+
+	test('リダイレクト先のプラグインが null を返したら、ページを取得して汎用の規則で要約する', async () => {
+		const { plugin, urls } = pathPlugin('/target', null);
+		const { host, requests } = await recordingServer(shortUrls((_req, res) => sendWithLength(res, PAGE)));
+
+		const summary = await summaly(`${host}/short`, { plugins: [plugin], allowedPrivateNetworks });
+
+		expect(summary).toMatchObject({ title: 'page', url: `${host}/target` });
+		expect(urls).toEqual([`${host}/target`]);
+		expect(requests).toEqual(['GET /short', 'GET /target', 'GET /target']);
+	});
+
+	test('プラグインに渡す応答の本文が大きいときは、読まずに接続を切る', async () => {
+		const { plugin, urls } = pathPlugin('/target');
+		const big = Buffer.alloc(1024 * 1024, 'x');
+		const { host, connections } = await recordingServer(shortUrls((_req, res) => sendWithLength(res, big)));
+
+		await summaly(`${host}/short-1`, { plugins: [plugin], allowedPrivateNetworks });
+		await summaly(`${host}/short-2`, { plugins: [plugin], allowedPrivateNetworks });
+
+		expect(urls).toEqual([`${host}/target-1`, `${host}/target-2`]);
+		expect(connections()).toBe(2);
+	});
+
+	// The plugin fetches what it needs itself, under its own checks.
+	test.each([
+		['HTML でなく、大きすぎる', 200, { 'content-type': 'application/pdf', 'content-length': 100 }],
+		['2xx でない', 403, { 'content-type': 'text/html', 'content-length': 100 }],
+	])('リダイレクト先の応答が%sときも、プラグインに渡す', async (_label, status, headers) => {
+		const { plugin, urls } = pathPlugin('/target');
+		const { host } = await recordingServer(shortUrls((_req, res) => res.writeHead(status, headers).end(Buffer.alloc(100))));
+
+		const summary = await summaly(`${host}/short`, { plugins: [plugin], allowedPrivateNetworks, contentLengthLimit: 10, contentLengthRequired: true });
+
+		expect(summary.title).toBe('from plugin');
+		expect(urls).toEqual([`${host}/target`]);
+	});
+
+	test('最終 URL でプラグインを選ぶときに test() が例外を投げたら、その例外で失敗する', async () => {
+		const { host } = await recordingServer(shortUrls((_req, res) => sendWithLength(res, PAGE)));
+		const plugin = defineSummalyPlugin({
+			name: 'throws',
+			test: url => {
+				if (url.pathname === '/target') {
+					throw new Error('test threw');
+				}
+
+				return false;
+			},
+			summarize: async () => null,
+		});
+
+		await expect(summaly(`${host}/short`, { plugins: [plugin], allowedPrivateNetworks })).rejects.toThrow('test threw');
+	});
+
+	// The body is dropped anyway; reading it is only so the connection can be reused, so running out of time there is no failure.
+	test('プラグインに渡す応答の本文を読み切る前に operationTimeout が来ても、プラグインには渡す', async () => {
+		const { plugin, urls } = pathPlugin('/target');
+		const { host } = await recordingServer(shortUrls((_req, res) => {
+			res.writeHead(200, { 'content-type': 'text/html' });
+			res.write('<html>');
+			// The rest never comes.
+		}));
+		const summary = await summaly(`${host}/short`, { plugins: [plugin], allowedPrivateNetworks, operationTimeout: 200 });
+
+		expect(summary.title).toBe('from plugin');
+		expect(urls).toEqual([`${host}/target`]);
+	});
+
+	test('元の URL がプラグインに当たるときは、HEAD で最終 URL を求めてから渡す', async () => {
+		const { plugin, urls } = pathPlugin('/p');
+		const { host, requests } = await recordingServer((req, res) => {
+			if (req.url === '/p') {
+				res.writeHead(301, { location: '/p/moved', 'content-length': 0 }).end();
+			} else {
+				sendWithLength(res, PAGE);
+			}
+		});
+
+		const summary = await summaly(`${host}/p`, { plugins: [plugin], allowedPrivateNetworks });
+
+		expect(summary.url).toBe(`${host}/p/moved`);
+		expect(urls).toEqual([`${host}/p/moved`]);
+		expect(requests).toEqual(['HEAD /p', 'HEAD /p/moved']);
+	});
+
+	test('プラグインに当たらない URL の GET が失敗したら、同じ URL を取り直さずにエラーにする', async () => {
+		const { host, requests } = await recordingServer((_req, res) => res.writeHead(404, { 'content-length': 0 }).end());
+
+		const e = await summaly(`${host}/missing`, { allowedPrivateNetworks }).catch((e: unknown) => e);
+
+		expect(e).toBeInstanceOf(StatusError);
+		expect((e as StatusError).statusCode).toBe(404);
+		expect(requests).toEqual(['GET /missing']);
 	});
 });
