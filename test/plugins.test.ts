@@ -140,6 +140,8 @@ describe('test()', () => {
 		['https://x.com/home', null],
 		['https://x.com.example/XDevelopers/status/1234567890', null],
 		['https://api.x.com/XDevelopers/status/1234567890', null],
+		['http://x.com/XDevelopers/status/1234567890', null],
+		['http://twitter.com/XDevelopers/status/1234567890', null],
 	];
 
 	test.each(twitterCases)('twitter: %s → %s', (url, expected) => {
