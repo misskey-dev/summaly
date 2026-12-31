@@ -22,7 +22,7 @@ const OEMBED_ENDPOINT = 'https://publish.x.com/oembed';
 
 /** The ID of the post a URL on X points to, or null when it is not a post. */
 export function parseStatusId(url: URL): string | null {
-	if (['http', 'https'].includes(url.protocol) || !HOSTNAMES.has(url.hostname)) {
+	if (!['http', 'https'].includes(url.protocol) || !HOSTNAMES.has(url.hostname)) {
 		return null;
 	}
 
